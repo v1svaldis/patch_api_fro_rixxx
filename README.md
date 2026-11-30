@@ -1,6 +1,8 @@
 # API для панели RIXXX
 
-Патч добавляет в [Panel Naive + Mieru by RIXXX](https://github.com/cwash797-cmd/Panel-Naive-Mieru-by-RIXXX) API для Telegram-бота и других сервисов. Через него можно выдавать, проверять, продлевать и отзывать доступ, а токен можно создать или отключить в настройках панели.
+Патч добавляет API для Telegram-бота и других сервисов. Через него можно выдавать, проверять, продлевать и отзывать доступ, а токен можно создать или отключить в настройках панели.
+
+**Оригинальный репозиторий** — [Panel Naive + Mieru by RIXXX](https://github.com/cwash797-cmd/Panel-Naive-Mieru-by-RIXXX).
 
 | Проверено | Результат |
 | --- | --- |
@@ -8,30 +10,30 @@
 | Базовый коммит | [`270ee06`](https://github.com/cwash797-cmd/Panel-Naive-Mieru-by-RIXXX/commit/270ee06f3b2a35ce739dbce2fdb23877d42f1ba5) |
 | Тесты на Node.js 20 | **36 из 36 прошли** |
 
-## Обновление панели
+## Применение патча одной командой
 
-Для подготовки сборки нужны Git, Bash, Node.js 20 и npm.
-
-### 1. Скачайте патч и исходники панели
-
-Храните патч отдельно. Для каждого обновления готовьте свежую копию панели.
+Для каждого обновления подготовьте свежую копию оригинальной панели и перейдите в её корень:
 
 ```bash
-git -c core.autocrlf=false clone https://github.com/v1svaldis/patch_api_fro_rixxx.git rixxx-api-patch
 git -c core.autocrlf=false clone --branch main https://github.com/cwash797-cmd/Panel-Naive-Mieru-by-RIXXX.git panel-next
+cd panel-next
 ```
 
-### 2. Примените патч и запустите тесты
+Скопируйте и выполните эту команду из корня панели. Она скачает патч во временную папку, применит его и удалит временную копию:
 
 ```bash
-bash rixxx-api-patch/apply-api.sh panel-next &&
-  npm --prefix panel-next/panel ci &&
-  npm --prefix panel-next/panel test
+(tmp=$(mktemp -d) && trap 'rm -rf -- "$tmp"' EXIT && git -c core.autocrlf=false clone --quiet --depth 1 --branch main https://github.com/v1svaldis/patch_api_fro_rixxx.git "$tmp/patch" && bash "$tmp/patch/apply-api.sh" .)
 ```
 
 Скрипт сперва проверяет совместимость. Если патч уже применён, он завершится без изменений. При конфликте скрипт остановится до записи файлов. Адаптируйте патч к новой версии и повторите проверку перед обновлением.
 
-### 3. Обновите панель на сервере
+## Проверка и обновление на сервере
+
+Из корня панели запустите тесты на Node.js 20:
+
+```bash
+npm --prefix panel ci && npm --prefix panel test
+```
 
 После успешных тестов перенесите на сервер всю подготовленную папку `panel-next`. Выполните из её корня:
 
