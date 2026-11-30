@@ -1,0 +1,2707 @@
+diff --git a/README.en.md b/README.en.md
+index 6da87cb12d641c8b0e31cb0d76c3e7db38c8bc4e..36a3a15caf3bb0ff473fdc7c9d2515631a131b53 100644
+--- a/README.en.md
++++ b/README.en.md
+@@ -55,9 +55,8 @@
+ ## 🚀 Quick Start
+ 
+ ```bash
+-# 1. Clone the repository
+-git clone https://github.com/cwash797-cmd/Panel-Naive-Mieru-by-RIXXX.git
+-cd Panel-Naive-Mieru-by-RIXXX
++# 1. Enter this build directory
++cd Panel-Naive-Mieru-main-api
+ 
+ # 2. Run the installer as root
+ sudo bash install.sh
+@@ -316,6 +315,8 @@ The RU provider only sees the Entry node; all outbound traffic leaves via the Ex
+ 
+ ## 🔄 update.sh Reference
+ 
++Run the updater from the complete API-enabled checkout. It deploys the adjacent `panel/` directory. Use `--force` when switching from an upstream installation with the same version.
++
+ ```bash
+ bash update.sh                   # Interactive update
+ bash update.sh --dry-run         # Preview changes (no writes)
+diff --git a/README.md b/README.md
+index 23abd3cfb3ddc688a2ea0522289b67c43b0b384d..c77f7f7da5104775100a2f3a68dc5f0f10e0ebf7 100644
+--- a/README.md
++++ b/README.md
+@@ -55,9 +55,8 @@
+ ## 🚀 Быстрый старт
+ 
+ ```bash
+-# 1. Клонировать репозиторий
+-git clone https://github.com/cwash797-cmd/Panel-Naive-Mieru-by-RIXXX.git
+-cd Panel-Naive-Mieru-by-RIXXX
++# 1. Перейдите в папку этой сборки
++cd Panel-Naive-Mieru-main-api
+ 
+ # 2. Запустить установщик от root
+ sudo bash install.sh
+@@ -329,35 +328,23 @@ sudo bash uninstall.sh     # Полное удаление
+ 
+ ---
+ 
+-## 🔄 Обновление одной командой
++## API для Telegram-бота
+ 
+-На сервере **не нужен** ни git, ни заранее скачанный `update.sh` — команда сама
+-скачивает свежий установщик обновления из `main` и запускает его. БД с ключами
+-(`/var/lib/rixxx-panel/db.sqlite`) и конфиг (`/etc/rixxx-panel/config.json`) при
+-обновлении **не трогаются**, плюс автоматически снимается бэкап (включая БД).
++В настройках панели откройте «API для Telegram-бота» и создайте токен. При добавлении сервера в боте укажите адрес панели и токен. Для прямых запросов добавьте к адресу панели `/api/v1` и передавайте заголовок `Authorization: Bearer <токен>`.
+ 
+-```bash
+-curl -fsSL https://raw.githubusercontent.com/cwash797-cmd/Panel-Naive-Mieru-by-RIXXX/main/update.sh | sudo bash -s -- -y
+-```
++Для запуска объединённого набора тестов используйте Node.js 20 и Bash. Установите зависимости командой `npm --prefix panel ci` и запустите `npm --prefix panel test` из корня сборки.
++
++## 🔄 Обновление сборки с API
+ 
+-Начиная с v1.3.0 установщик кладёт `update.sh` и `VERSION` прямо в
+-`/opt/panel-naive-mieru`, поэтому в дальнейшем можно обновляться и так:
++Запускайте обновление из полной папки этой сборки на сервере. Скрипт копирует панель из соседней папки `panel/`. При переходе с обычной панели той же версии используйте `--force`.
+ 
+ ```bash
+-sudo bash /opt/panel-naive-mieru/update.sh -y
++sudo bash update.sh --force -y
+ ```
+ 
+-> **Как работает версия.** Источник истины — файл `VERSION` в корне репозитория.
+-> При релизе достаточно поднять номер в `VERSION` и запушить в `main`. `update.sh`
+-> сам сравнивает установленную версию с версией в `main` и обновляется, если
+-> `main` новее. Принудительно (без сверки версий): добавьте `--force`.
+-
+ ## 🔄 Справочник update.sh
+ 
+ ```bash
+-# Обновиться одной командой (на проде, без git):
+-curl -fsSL https://raw.githubusercontent.com/cwash797-cmd/Panel-Naive-Mieru-by-RIXXX/main/update.sh | sudo bash -s -- -y
+-
+ bash update.sh                    # Интерактивное обновление
+ bash update.sh --dry-run          # Предпросмотр изменений (без записи)
+ bash update.sh --force -y         # Принудительное обновление, без сверки версий
+diff --git a/install.sh b/install.sh
+index 5944ed5a54f55aefb39d7ddccf20567de443accf..9f8b737a7e14f3d54b38d3fc1e3d17d21d63f0ba 100644
+--- a/install.sh
++++ b/install.sh
+@@ -87,7 +87,6 @@ _read_version_file() {
+ }
+ CURRENT_VERSION="$(_read_version_file)"
+ [[ -z "$CURRENT_VERSION" ]] && CURRENT_VERSION="1.3.3"   # fallback if VERSION missing
+-REPO_URL="https://github.com/cwash797-cmd/Panel-Naive-Mieru-by-RIXXX"
+ # Bug 99: raw base for fetching single files (VERSION, update.sh) without git.
+ REPO_RAW="https://raw.githubusercontent.com/cwash797-cmd/Panel-Naive-Mieru-by-RIXXX/main"
+ # Bug 1: direct download URL for caddy-forwardproxy-naive (amd64 only)
+@@ -1096,36 +1095,32 @@ setup_ufw() {
+ }
+ 
+ # ── Panel installation ────────────────────────────────────────────────────────
+-install_panel() {
+-  log_step "$(t 'Установка веб-панели' 'Installing web panel')"
+-  mkdir -p "$PANEL_DIR"
+-  # Locate the local panel/ source robustly: try the script's own directory,
+-  # then the current working directory (covers `sudo bash install.sh` from the
+-  # cloned repo even when BASH_SOURCE is relative).
++resolve_panel_source() {
+   local script_dir; script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" 2>/dev/null && pwd)"
+-  local src=""
++  PANEL_SOURCE=""
+   if [[ -n "$script_dir" && -d "$script_dir/panel" ]]; then
+-    src="$script_dir/panel"
++    PANEL_SOURCE="$script_dir/panel"
+   elif [[ -d "$PWD/panel" ]]; then
+-    src="$PWD/panel"
++    PANEL_SOURCE="$PWD/panel"
+   fi
++  [[ -n "$PANEL_SOURCE" ]] || die "Локальная папка panel/ не найдена. Загрузите весь форк с API и запустите его install.sh."
++  local file
++  for file in package.json server/index.js server/accessApi.js server/userService.js server/caddyTemplate.js scripts/create_api_token.js; do
++    [[ -f "$PANEL_SOURCE/$file" ]] || die "В локальном форке отсутствует panel/$file. Установка панели без API отменена."
++  done
++  grep -qF "require('./accessApi')" "$PANEL_SOURCE/server/index.js" || \
++    die "Локальный server/index.js не подключает API форка."
++  grep -qF 'handle /api/v1/*' "$PANEL_SOURCE/server/caddyTemplate.js" || \
++    die "Локальный шаблон Caddy не содержит маршрута API."
++}
+ 
+-  # Bug 99: the repo root (one level above panel/) holds the deploy scripts +
+-  # VERSION that must land on the server so update.sh can run on prod (where
+-  # there is no .git). repo_root is the dir that CONTAINS the panel/ source.
+-  local repo_root=""
+-  if [[ -n "$src" ]]; then
+-    cp -r "$src/"* "$PANEL_DIR/"
+-    log_info "$(t "Файлы панели скопированы из $src ✓" "Panel files copied from $src ✓")"
+-    repo_root="$(dirname "$src")"
+-  else
+-    log_warn "$(t 'Локальные исходники не найдены — клонирование из репозитория...' \
+-               'Local panel source not found — cloning from repo...')"
+-    git clone --depth 1 "$REPO_URL" /tmp/panel-src 2>/dev/null || \
+-      die "$(t 'Не удалось клонировать репозиторий' 'Failed to clone panel source')"
+-    cp -r /tmp/panel-src/panel/* "$PANEL_DIR/"
+-    repo_root="/tmp/panel-src"
+-  fi
++install_panel() {
++  log_step "$(t 'Установка веб-панели' 'Installing web panel')"
++  mkdir -p "$PANEL_DIR"
++  local src="$PANEL_SOURCE"
++  local repo_root="$(dirname "$src")"
++  cp -r "$src/"* "$PANEL_DIR/"
++  log_info "$(t "Файлы панели скопированы из $src ✓" "Panel files copied from $src ✓")"
+ 
+   # Bug 99: copy the deploy scripts + VERSION into PANEL_DIR so the server can
+   # self-update with one command (no git checkout needed on prod). update.sh
+@@ -1138,7 +1133,6 @@ install_panel() {
+   chmod +x "$PANEL_DIR/update.sh" "$PANEL_DIR/install.sh" "$PANEL_DIR/uninstall.sh" 2>/dev/null || true
+   [[ -f "$PANEL_DIR/update.sh" ]] && \
+     log_info "$(t "Скрипты обновления установлены → $PANEL_DIR ✓" "Update scripts installed → $PANEL_DIR ✓")"
+-  rm -rf /tmp/panel-src 2>/dev/null || true
+ 
+   ( cd "$PANEL_DIR" && npm install --production --silent )
+   log_info "$(t 'npm зависимости установлены ✓' 'npm dependencies installed ✓')"
+@@ -1733,6 +1727,7 @@ smoke_test_outbound() {
+ # ── Main ──────────────────────────────────────────────────────────────────────
+ main() {
+   parse_install_args "$@"
++  resolve_panel_source
+ 
+   select_language
+   check_os
+@@ -1747,12 +1742,10 @@ main() {
+   setup_fake_site
+   setup_panel_stub
+   write_mita_state
+-  write_caddyfile
+-  write_caddy_service
+-  # Bug 41: install_panel BEFORE write_config_json so that bcryptjs (from
+-  # panel/node_modules) is available when we call  node -e "require('bcryptjs')"
+   install_panel
+   write_config_json
++  write_caddyfile
++  write_caddy_service
+   write_version
+   tune_network      # BBR + UDP buffers (uses panel/scripts/sysctl_tune.sh)
+   ensure_ipv4_preference   # Bug 103: force IPv4 when no working IPv6 route
+diff --git a/panel/package-lock.json b/panel/package-lock.json
+new file mode 100644
+index 0000000000000000000000000000000000000000..5d6e78cfe02adefca45708dcbc0457d735be5e49
+--- /dev/null
++++ b/panel/package-lock.json
+@@ -0,0 +1,1483 @@
++{
++  "name": "panel-naive-mieru",
++  "version": "1.11.7",
++  "lockfileVersion": 3,
++  "requires": true,
++  "packages": {
++    "": {
++      "name": "panel-naive-mieru",
++      "version": "1.11.7",
++      "license": "MIT",
++      "dependencies": {
++        "bcryptjs": "^2.4.3",
++        "better-sqlite3": "^9.4.3",
++        "express": "^4.18.3",
++        "express-rate-limit": "^7.2.0",
++        "express-session": "^1.18.0",
++        "helmet": "^7.1.0",
++        "morgan": "^1.10.0",
++        "node-cron": "^3.0.3",
++        "os-utils": "^0.0.14",
++        "systeminformation": "^5.22.6",
++        "uuid": "^9.0.1",
++        "ws": "^8.16.0"
++      },
++      "engines": {
++        "node": ">=20.0.0"
++      }
++    },
++    "node_modules/accepts": {
++      "version": "1.3.8",
++      "resolved": "https://registry.npmjs.org/accepts/-/accepts-1.3.8.tgz",
++      "integrity": "sha512-PYAthTa2m2VKxuvSD3DPC/Gy+U+sOA1LAuT8mkmRuvw+NACSaeXEQ+NHcVF7rONl6qcaxV3Uuemwawk+7+SJLw==",
++      "license": "MIT",
++      "dependencies": {
++        "mime-types": "~2.1.34",
++        "negotiator": "0.6.3"
++      },
++      "engines": {
++        "node": ">= 0.6"
++      }
++    },
++    "node_modules/array-flatten": {
++      "version": "1.1.1",
++      "resolved": "https://registry.npmjs.org/array-flatten/-/array-flatten-1.1.1.tgz",
++      "integrity": "sha512-PCVAQswWemu6UdxsDFFX/+gVeYqKAod3D3UVm91jHwynguOwAvYPhx8nNlM++NqRcK6CxxpUafjmhIdKiHibqg==",
++      "license": "MIT"
++    },
++    "node_modules/base64-js": {
++      "version": "1.5.1",
++      "resolved": "https://registry.npmjs.org/base64-js/-/base64-js-1.5.1.tgz",
++      "integrity": "sha512-AKpaYlHn8t4SVbOHCy+b5+KKgvR4vrsD8vbvrbiQJps7fKDTkjkDry6ji0rUJjC0kzbNePLwzxq8iypo41qeWA==",
++      "funding": [
++        {
++          "type": "github",
++          "url": "https://github.com/sponsors/feross"
++        },
++        {
++          "type": "patreon",
++          "url": "https://www.patreon.com/feross"
++        },
++        {
++          "type": "consulting",
++          "url": "https://feross.org/support"
++        }
++      ],
++      "license": "MIT"
++    },
++    "node_modules/basic-auth": {
++      "version": "2.0.1",
++      "resolved": "https://registry.npmjs.org/basic-auth/-/basic-auth-2.0.1.tgz",
++      "integrity": "sha512-NF+epuEdnUYVlGuhaxbbq+dvJttwLnGY+YixlXlME5KpQ5W3CnXA5cVTneY3SPbPDRkcjMbifrwmFYcClgOZeg==",
++      "license": "MIT",
++      "dependencies": {
++        "safe-buffer": "5.1.2"
++      },
++      "engines": {
++        "node": ">= 0.8"
++      }
++    },
++    "node_modules/basic-auth/node_modules/safe-buffer": {
++      "version": "5.1.2",
++      "resolved": "https://registry.npmjs.org/safe-buffer/-/safe-buffer-5.1.2.tgz",
++      "integrity": "sha512-Gd2UZBJDkXlY7GbJxfsE8/nvKkUEU1G38c1siN6QP6a9PT9MmHB8GnpscSmMJSoF8LOIrt8ud/wPtojys4G6+g==",
++      "license": "MIT"
++    },
++    "node_modules/bcryptjs": {
++      "version": "2.4.3",
++      "resolved": "https://registry.npmjs.org/bcryptjs/-/bcryptjs-2.4.3.tgz",
++      "integrity": "sha512-V/Hy/X9Vt7f3BbPJEi8BdVFMByHi+jNXrYkW3huaybV/kQ0KJg0Y6PkEMbn+zeT+i+SiKZ/HMqJGIIt4LZDqNQ==",
++      "license": "MIT"
++    },
++    "node_modules/better-sqlite3": {
++      "version": "9.6.0",
++      "resolved": "https://registry.npmjs.org/better-sqlite3/-/better-sqlite3-9.6.0.tgz",
++      "integrity": "sha512-yR5HATnqeYNVnkaUTf4bOP2dJSnyhP4puJN/QPRyx4YkBEEUxib422n2XzPqDEHjQQqazoYoADdAm5vE15+dAQ==",
++      "hasInstallScript": true,
++      "license": "MIT",
++      "dependencies": {
++        "bindings": "^1.5.0",
++        "prebuild-install": "^7.1.1"
++      }
++    },
++    "node_modules/bindings": {
++      "version": "1.5.0",
++      "resolved": "https://registry.npmjs.org/bindings/-/bindings-1.5.0.tgz",
++      "integrity": "sha512-p2q/t/mhvuOj/UeLlV6566GD/guowlr0hHxClI0W9m7MWYkL1F0hLo+0Aexs9HSPCtR1SXQ0TD3MMKrXZajbiQ==",
++      "license": "MIT",
++      "dependencies": {
++        "file-uri-to-path": "1.0.0"
++      }
++    },
++    "node_modules/bl": {
++      "version": "4.1.0",
++      "resolved": "https://registry.npmjs.org/bl/-/bl-4.1.0.tgz",
++      "integrity": "sha512-1W07cM9gS6DcLperZfFSj+bWLtaPGSOHWhPiGzXmvVJbRLdG82sH/Kn8EtW1VqWVA54AKf2h5k5BbnIbwF3h6w==",
++      "license": "MIT",
++      "dependencies": {
++        "buffer": "^5.5.0",
++        "inherits": "^2.0.4",
++        "readable-stream": "^3.4.0"
++      }
++    },
++    "node_modules/body-parser": {
++      "version": "1.20.8",
++      "resolved": "https://registry.npmjs.org/body-parser/-/body-parser-1.20.8.tgz",
++      "integrity": "sha512-JNcyFQ64OiijEkPzUBTCe+hyPXUD/3LEldGQ6iF5LR1w00mx9o7xtDWHXBY2iItjdCFGoilOLNQbH943ut7pHA==",
++      "license": "MIT",
++      "dependencies": {
++        "bytes": "~3.1.2",
++        "content-type": "~1.0.5",
++        "debug": "2.6.9",
++        "depd": "2.0.0",
++        "destroy": "~1.2.0",
++        "http-errors": "~2.0.1",
++        "iconv-lite": "~0.4.24",
++        "on-finished": "~2.4.1",
++        "qs": "~6.16.0",
++        "raw-body": "~2.5.3",
++        "type-is": "~1.6.18",
++        "unpipe": "~1.0.0"
++      },
++      "engines": {
++        "node": ">= 0.8",
++        "npm": "1.2.8000 || >= 1.4.16"
++      }
++    },
++    "node_modules/buffer": {
++      "version": "5.7.1",
++      "resolved": "https://registry.npmjs.org/buffer/-/buffer-5.7.1.tgz",
++      "integrity": "sha512-EHcyIPBQ4BSGlvjB16k5KgAJ27CIsHY/2JBmCRReo48y9rQ3MaUzWX3KVlBa4U7MyX02HdVj0K7C3WaB3ju7FQ==",
++      "funding": [
++        {
++          "type": "github",
++          "url": "https://github.com/sponsors/feross"
++        },
++        {
++          "type": "patreon",
++          "url": "https://www.patreon.com/feross"
++        },
++        {
++          "type": "consulting",
++          "url": "https://feross.org/support"
++        }
++      ],
++      "license": "MIT",
++      "dependencies": {
++        "base64-js": "^1.3.1",
++        "ieee754": "^1.1.13"
++      }
++    },
++    "node_modules/bytes": {
++      "version": "3.1.2",
++      "resolved": "https://registry.npmjs.org/bytes/-/bytes-3.1.2.tgz",
++      "integrity": "sha512-/Nf7TyzTx6S3yRJObOAV7956r8cr2+Oj8AC5dt8wSP3BQAoeX58NoHyCU8P8zGkNXStjTSi6fzO6F0pBdcYbEg==",
++      "license": "MIT",
++      "engines": {
++        "node": ">= 0.8"
++      }
++    },
++    "node_modules/call-bind-apply-helpers": {
++      "version": "1.0.2",
++      "resolved": "https://registry.npmjs.org/call-bind-apply-helpers/-/call-bind-apply-helpers-1.0.2.tgz",
++      "integrity": "sha512-Sp1ablJ0ivDkSzjcaJdxEunN5/XvksFJ2sMBFfq6x0ryhQV/2b/KwFe21cMpmHtPOSij8K99/wSfoEuTObmuMQ==",
++      "license": "MIT",
++      "dependencies": {
++        "es-errors": "^1.3.0",
++        "function-bind": "^1.1.2"
++      },
++      "engines": {
++        "node": ">= 0.4"
++      }
++    },
++    "node_modules/call-bound": {
++      "version": "1.0.4",
++      "resolved": "https://registry.npmjs.org/call-bound/-/call-bound-1.0.4.tgz",
++      "integrity": "sha512-+ys997U96po4Kx/ABpBCqhA9EuxJaQWDQg7295H4hBphv3IZg0boBKuwYpt4YXp6MZ5AmZQnU/tyMTlRpaSejg==",
++      "license": "MIT",
++      "dependencies": {
++        "call-bind-apply-helpers": "^1.0.2",
++        "get-intrinsic": "^1.3.0"
++      },
++      "engines": {
++        "node": ">= 0.4"
++      },
++      "funding": {
++        "url": "https://github.com/sponsors/ljharb"
++      }
++    },
++    "node_modules/chownr": {
++      "version": "1.1.4",
++      "resolved": "https://registry.npmjs.org/chownr/-/chownr-1.1.4.tgz",
++      "integrity": "sha512-jJ0bqzaylmJtVnNgzTeSOs8DPavpbYgEr/b0YL8/2GO3xJEhInFmhKMUnEJQjZumK7KXGFhUy89PrsJWlakBVg==",
++      "license": "ISC"
++    },
++    "node_modules/content-disposition": {
++      "version": "0.5.4",
++      "resolved": "https://registry.npmjs.org/content-disposition/-/content-disposition-0.5.4.tgz",
++      "integrity": "sha512-FveZTNuGw04cxlAiWbzi6zTAL/lhehaWbTtgluJh4/E95DqMwTmha3KZN1aAWA8cFIhHzMZUvLevkw5Rqk+tSQ==",
++      "license": "MIT",
++      "dependencies": {
++        "safe-buffer": "5.2.1"
++      },
++      "engines": {
++        "node": ">= 0.6"
++      }
++    },
++    "node_modules/content-type": {
++      "version": "1.0.5",
++      "resolved": "https://registry.npmjs.org/content-type/-/content-type-1.0.5.tgz",
++      "integrity": "sha512-nTjqfcBFEipKdXCv4YDQWCfmcLZKm81ldF0pAopTvyrFGVbcR6P/VAAd5G7N+0tTr8QqiU0tFadD6FK4NtJwOA==",
++      "license": "MIT",
++      "engines": {
++        "node": ">= 0.6"
++      }
++    },
++    "node_modules/cookie": {
++      "version": "0.7.2",
++      "resolved": "https://registry.npmjs.org/cookie/-/cookie-0.7.2.tgz",
++      "integrity": "sha512-yki5XnKuf750l50uGTllt6kKILY4nQ1eNIQatoXEByZ5dWgnKqbnqmTrBE5B4N7lrMJKQ2ytWMiTO2o0v6Ew/w==",
++      "license": "MIT",
++      "engines": {
++        "node": ">= 0.6"
++      }
++    },
++    "node_modules/cookie-signature": {
++      "version": "1.0.7",
++      "resolved": "https://registry.npmjs.org/cookie-signature/-/cookie-signature-1.0.7.tgz",
++      "integrity": "sha512-NXdYc3dLr47pBkpUCHtKSwIOQXLVn8dZEuywboCOJY/osA0wFSLlSawr3KN8qXJEyX66FcONTH8EIlVuK0yyFA==",
++      "license": "MIT"
++    },
++    "node_modules/debug": {
++      "version": "2.6.9",
++      "resolved": "https://registry.npmjs.org/debug/-/debug-2.6.9.tgz",
++      "integrity": "sha512-bC7ElrdJaJnPbAP+1EotYvqZsb3ecl5wi6Bfi6BJTUcNowp6cvspg0jXznRTKDjm/E7AdgFBVeAPVMNcKGsHMA==",
++      "license": "MIT",
++      "dependencies": {
++        "ms": "2.0.0"
++      }
++    },
++    "node_modules/decompress-response": {
++      "version": "6.0.0",
++      "resolved": "https://registry.npmjs.org/decompress-response/-/decompress-response-6.0.0.tgz",
++      "integrity": "sha512-aW35yZM6Bb/4oJlZncMH2LCoZtJXTRxES17vE3hoRiowU2kWHaJKFkSBDnDR+cm9J+9QhXmREyIfv0pji9ejCQ==",
++      "license": "MIT",
++      "dependencies": {
++        "mimic-response": "^3.1.0"
++      },
++      "engines": {
++        "node": ">=10"
++      },
++      "funding": {
++        "url": "https://github.com/sponsors/sindresorhus"
++      }
++    },
++    "node_modules/deep-extend": {
++      "version": "0.6.0",
++      "resolved": "https://registry.npmjs.org/deep-extend/-/deep-extend-0.6.0.tgz",
++      "integrity": "sha512-LOHxIOaPYdHlJRtCQfDIVZtfw/ufM8+rVj649RIHzcm/vGwQRXFt6OPqIFWsm2XEMrNIEtWR64sY1LEKD2vAOA==",
++      "license": "MIT",
++      "engines": {
++        "node": ">=4.0.0"
++      }
++    },
++    "node_modules/depd": {
++      "version": "2.0.0",
++      "resolved": "https://registry.npmjs.org/depd/-/depd-2.0.0.tgz",
++      "integrity": "sha512-g7nH6P6dyDioJogAAGprGpCtVImJhpPk/roCzdb3fIh61/s/nPsfR6onyMwkCAR/OlC3yBC0lESvUoQEAssIrw==",
++      "license": "MIT",
++      "engines": {
++        "node": ">= 0.8"
++      }
++    },
++    "node_modules/destroy": {
++      "version": "1.2.0",
++      "resolved": "https://registry.npmjs.org/destroy/-/destroy-1.2.0.tgz",
++      "integrity": "sha512-2sJGJTaXIIaR1w4iJSNoN0hnMY7Gpc/n8D4qSCJw8QqFWXf7cuAgnEHxBpweaVcPevC2l3KpjYCx3NypQQgaJg==",
++      "license": "MIT",
++      "engines": {
++        "node": ">= 0.8",
++        "npm": "1.2.8000 || >= 1.4.16"
++      }
++    },
++    "node_modules/detect-libc": {
++      "version": "2.1.2",
++      "resolved": "https://registry.npmjs.org/detect-libc/-/detect-libc-2.1.2.tgz",
++      "integrity": "sha512-Btj2BOOO83o3WyH59e8MgXsxEQVcarkUOpEYrubB0urwnN10yQ364rsiByU11nZlqWYZm05i/of7io4mzihBtQ==",
++      "license": "Apache-2.0",
++      "engines": {
++        "node": ">=8"
++      }
++    },
++    "node_modules/dunder-proto": {
++      "version": "1.0.1",
++      "resolved": "https://registry.npmjs.org/dunder-proto/-/dunder-proto-1.0.1.tgz",
++      "integrity": "sha512-KIN/nDJBQRcXw0MLVhZE9iQHmG68qAVIBg9CqmUYjmQIhgij9U5MFvrqkUL5FbtyyzZuOeOt0zdeRe4UY7ct+A==",
++      "license": "MIT",
++      "dependencies": {
++        "call-bind-apply-helpers": "^1.0.1",
++        "es-errors": "^1.3.0",
++        "gopd": "^1.2.0"
++      },
++      "engines": {
++        "node": ">= 0.4"
++      }
++    },
++    "node_modules/ee-first": {
++      "version": "1.1.1",
++      "resolved": "https://registry.npmjs.org/ee-first/-/ee-first-1.1.1.tgz",
++      "integrity": "sha512-WMwm9LhRUo+WUaRN+vRuETqG89IgZphVSNkdFgeb6sS/E4OrDIN7t48CAewSHXc6C8lefD8KKfr5vY61brQlow==",
++      "license": "MIT"
++    },
++    "node_modules/encodeurl": {
++      "version": "2.0.0",
++      "resolved": "https://registry.npmjs.org/encodeurl/-/encodeurl-2.0.0.tgz",
++      "integrity": "sha512-Q0n9HRi4m6JuGIV1eFlmvJB7ZEVxu93IrMyiMsGC0lrMJMWzRgx6WGquyfQgZVb31vhGgXnfmPNNXmxnOkRBrg==",
++      "license": "MIT",
++      "engines": {
++        "node": ">= 0.8"
++      }
++    },
++    "node_modules/end-of-stream": {
++      "version": "1.4.5",
++      "resolved": "https://registry.npmjs.org/end-of-stream/-/end-of-stream-1.4.5.tgz",
++      "integrity": "sha512-ooEGc6HP26xXq/N+GCGOT0JKCLDGrq2bQUZrQ7gyrJiZANJ/8YDTxTpQBXGMn+WbIQXNVpyWymm7KYVICQnyOg==",
++      "license": "MIT",
++      "dependencies": {
++        "once": "^1.4.0"
++      }
++    },
++    "node_modules/es-define-property": {
++      "version": "1.0.1",
++      "resolved": "https://registry.npmjs.org/es-define-property/-/es-define-property-1.0.1.tgz",
++      "integrity": "sha512-e3nRfgfUZ4rNGL232gUgX06QNyyez04KdjFrF+LTRoOXmrOgFKDg4BCdsjW8EnT69eqdYGmRpJwiPVYNrCaW3g==",
++      "license": "MIT",
++      "engines": {
++        "node": ">= 0.4"
++      }
++    },
++    "node_modules/es-errors": {
++      "version": "1.3.0",
++      "resolved": "https://registry.npmjs.org/es-errors/-/es-errors-1.3.0.tgz",
++      "integrity": "sha512-Zf5H2Kxt2xjTvbJvP2ZWLEICxA6j+hAmMzIlypy4xcBg1vKVnx89Wy0GbS+kf5cwCVFFzdCFh2XSCFNULS6csw==",
++      "license": "MIT",
++      "engines": {
++        "node": ">= 0.4"
++      }
++    },
++    "node_modules/es-object-atoms": {
++      "version": "1.1.2",
++      "resolved": "https://registry.npmjs.org/es-object-atoms/-/es-object-atoms-1.1.2.tgz",
++      "integrity": "sha512-HWcBoN6NileqtSydK2FqHbS/LoDd2pqrnQHLyJzBj4kOp/ky2MWMN694xOfkK8/SnUsW2DH7EfyVlydKCsm1Zw==",
++      "license": "MIT",
++      "dependencies": {
++        "es-errors": "^1.3.0"
++      },
++      "engines": {
++        "node": ">= 0.4"
++      }
++    },
++    "node_modules/escape-html": {
++      "version": "1.0.3",
++      "resolved": "https://registry.npmjs.org/escape-html/-/escape-html-1.0.3.tgz",
++      "integrity": "sha512-NiSupZ4OeuGwr68lGIeym/ksIZMJodUGOSCZ/FSnTxcrekbvqrgdUxlJOMpijaKZVjAJrWrGs/6Jy8OMuyj9ow==",
++      "license": "MIT"
++    },
++    "node_modules/etag": {
++      "version": "1.8.1",
++      "resolved": "https://registry.npmjs.org/etag/-/etag-1.8.1.tgz",
++      "integrity": "sha512-aIL5Fx7mawVa300al2BnEE4iNvo1qETxLrPI/o05L7z6go7fCw1J6EQmbK4FmJ2AS7kgVF/KEZWufBfdClMcPg==",
++      "license": "MIT",
++      "engines": {
++        "node": ">= 0.6"
++      }
++    },
++    "node_modules/expand-template": {
++      "version": "2.0.3",
++      "resolved": "https://registry.npmjs.org/expand-template/-/expand-template-2.0.3.tgz",
++      "integrity": "sha512-XYfuKMvj4O35f/pOXLObndIRvyQ+/+6AhODh+OKWj9S9498pHHn/IMszH+gt0fBCRWMNfk1ZSp5x3AifmnI2vg==",
++      "license": "(MIT OR WTFPL)",
++      "engines": {
++        "node": ">=6"
++      }
++    },
++    "node_modules/express": {
++      "version": "4.22.3",
++      "resolved": "https://registry.npmjs.org/express/-/express-4.22.3.tgz",
++      "integrity": "sha512-Bdcs4+3qlpVlx2NRn6fgX2Ue2/gGRaPeawebgclM0ERSCqDpA+owF1fdPwjJUTAJWMTuAaxjDf+hzb0/4eKvvw==",
++      "license": "MIT",
++      "dependencies": {
++        "accepts": "~1.3.8",
++        "array-flatten": "1.1.1",
++        "body-parser": "~1.20.5",
++        "content-disposition": "~0.5.4",
++        "content-type": "~1.0.4",
++        "cookie": "~0.7.1",
++        "cookie-signature": "~1.0.6",
++        "debug": "2.6.9",
++        "depd": "2.0.0",
++        "encodeurl": "~2.0.0",
++        "escape-html": "~1.0.3",
++        "etag": "~1.8.1",
++        "finalhandler": "~1.3.1",
++        "fresh": "~0.5.2",
++        "http-errors": "~2.0.0",
++        "merge-descriptors": "1.0.3",
++        "methods": "~1.1.2",
++        "on-finished": "~2.4.1",
++        "parseurl": "~1.3.3",
++        "path-to-regexp": "~0.1.13",
++        "proxy-addr": "~2.0.7",
++        "qs": "~6.16.0",
++        "range-parser": "~1.2.1",
++        "safe-buffer": "5.2.1",
++        "send": "~0.19.0",
++        "serve-static": "~1.16.2",
++        "setprototypeof": "1.2.0",
++        "statuses": "~2.0.1",
++        "type-is": "~1.6.18",
++        "utils-merge": "1.0.1",
++        "vary": "~1.1.2"
++      },
++      "engines": {
++        "node": ">= 0.10.0"
++      },
++      "funding": {
++        "type": "opencollective",
++        "url": "https://opencollective.com/express"
++      }
++    },
++    "node_modules/express-rate-limit": {
++      "version": "7.5.1",
++      "resolved": "https://registry.npmjs.org/express-rate-limit/-/express-rate-limit-7.5.1.tgz",
++      "integrity": "sha512-7iN8iPMDzOMHPUYllBEsQdWVB6fPDMPqwjBaFrgr4Jgr/+okjvzAy+UHlYYL/Vs0OsOrMkwS6PJDkFlJwoxUnw==",
++      "license": "MIT",
++      "engines": {
++        "node": ">= 16"
++      },
++      "funding": {
++        "url": "https://github.com/sponsors/express-rate-limit"
++      },
++      "peerDependencies": {
++        "express": ">= 4.11"
++      }
++    },
++    "node_modules/express-session": {
++      "version": "1.19.0",
++      "resolved": "https://registry.npmjs.org/express-session/-/express-session-1.19.0.tgz",
++      "integrity": "sha512-0csaMkGq+vaiZTmSMMGkfdCOabYv192VbytFypcvI0MANrp+4i/7yEkJ0sbAEhycQjntaKGzYfjfXQyVb7BHMA==",
++      "license": "MIT",
++      "dependencies": {
++        "cookie": "~0.7.2",
++        "cookie-signature": "~1.0.7",
++        "debug": "~2.6.9",
++        "depd": "~2.0.0",
++        "on-headers": "~1.1.0",
++        "parseurl": "~1.3.3",
++        "safe-buffer": "~5.2.1",
++        "uid-safe": "~2.1.5"
++      },
++      "engines": {
++        "node": ">= 0.8.0"
++      },
++      "funding": {
++        "type": "opencollective",
++        "url": "https://opencollective.com/express"
++      }
++    },
++    "node_modules/file-uri-to-path": {
++      "version": "1.0.0",
++      "resolved": "https://registry.npmjs.org/file-uri-to-path/-/file-uri-to-path-1.0.0.tgz",
++      "integrity": "sha512-0Zt+s3L7Vf1biwWZ29aARiVYLx7iMGnEUl9x33fbB/j3jR81u/O2LbqK+Bm1CDSNDKVtJ/YjwY7TUd5SkeLQLw==",
++      "license": "MIT"
++    },
++    "node_modules/finalhandler": {
++      "version": "1.3.2",
++      "resolved": "https://registry.npmjs.org/finalhandler/-/finalhandler-1.3.2.tgz",
++      "integrity": "sha512-aA4RyPcd3badbdABGDuTXCMTtOneUCAYH/gxoYRTZlIJdF0YPWuGqiAsIrhNnnqdXGswYk6dGujem4w80UJFhg==",
++      "license": "MIT",
++      "dependencies": {
++        "debug": "2.6.9",
++        "encodeurl": "~2.0.0",
++        "escape-html": "~1.0.3",
++        "on-finished": "~2.4.1",
++        "parseurl": "~1.3.3",
++        "statuses": "~2.0.2",
++        "unpipe": "~1.0.0"
++      },
++      "engines": {
++        "node": ">= 0.8"
++      }
++    },
++    "node_modules/forwarded": {
++      "version": "0.2.0",
++      "resolved": "https://registry.npmjs.org/forwarded/-/forwarded-0.2.0.tgz",
++      "integrity": "sha512-buRG0fpBtRHSTCOASe6hD258tEubFoRLb4ZNA6NxMVHNw2gOcwHo9wyablzMzOA5z9xA9L1KNjk/Nt6MT9aYow==",
++      "license": "MIT",
++      "engines": {
++        "node": ">= 0.6"
++      }
++    },
++    "node_modules/fresh": {
++      "version": "0.5.2",
++      "resolved": "https://registry.npmjs.org/fresh/-/fresh-0.5.2.tgz",
++      "integrity": "sha512-zJ2mQYM18rEFOudeV4GShTGIQ7RbzA7ozbU9I/XBpm7kqgMywgmylMwXHxZJmkVoYkna9d2pVXVXPdYTP9ej8Q==",
++      "license": "MIT",
++      "engines": {
++        "node": ">= 0.6"
++      }
++    },
++    "node_modules/fs-constants": {
++      "version": "1.0.0",
++      "resolved": "https://registry.npmjs.org/fs-constants/-/fs-constants-1.0.0.tgz",
++      "integrity": "sha512-y6OAwoSIf7FyjMIv94u+b5rdheZEjzR63GTyZJm5qh4Bi+2YgwLCcI/fPFZkL5PSixOt6ZNKm+w+Hfp/Bciwow==",
++      "license": "MIT"
++    },
++    "node_modules/function-bind": {
++      "version": "1.1.2",
++      "resolved": "https://registry.npmjs.org/function-bind/-/function-bind-1.1.2.tgz",
++      "integrity": "sha512-7XHNxH7qX9xG5mIwxkhumTox/MIRNcOgDrxWsMt2pAr23WHp6MrRlN7FBSFpCpr+oVO0F744iUgR82nJMfG2SA==",
++      "license": "MIT",
++      "funding": {
++        "url": "https://github.com/sponsors/ljharb"
++      }
++    },
++    "node_modules/get-intrinsic": {
++      "version": "1.3.0",
++      "resolved": "https://registry.npmjs.org/get-intrinsic/-/get-intrinsic-1.3.0.tgz",
++      "integrity": "sha512-9fSjSaos/fRIVIp+xSJlE6lfwhES7LNtKaCBIamHsjr2na1BiABJPo0mOjjz8GJDURarmCPGqaiVg5mfjb98CQ==",
++      "license": "MIT",
++      "dependencies": {
++        "call-bind-apply-helpers": "^1.0.2",
++        "es-define-property": "^1.0.1",
++        "es-errors": "^1.3.0",
++        "es-object-atoms": "^1.1.1",
++        "function-bind": "^1.1.2",
++        "get-proto": "^1.0.1",
++        "gopd": "^1.2.0",
++        "has-symbols": "^1.1.0",
++        "hasown": "^2.0.2",
++        "math-intrinsics": "^1.1.0"
++      },
++      "engines": {
++        "node": ">= 0.4"
++      },
++      "funding": {
++        "url": "https://github.com/sponsors/ljharb"
++      }
++    },
++    "node_modules/get-proto": {
++      "version": "1.0.1",
++      "resolved": "https://registry.npmjs.org/get-proto/-/get-proto-1.0.1.tgz",
++      "integrity": "sha512-sTSfBjoXBp89JvIKIefqw7U2CCebsc74kiY6awiGogKtoSGbgjYE/G/+l9sF3MWFPNc9IcoOC4ODfKHfxFmp0g==",
++      "license": "MIT",
++      "dependencies": {
++        "dunder-proto": "^1.0.1",
++        "es-object-atoms": "^1.0.0"
++      },
++      "engines": {
++        "node": ">= 0.4"
++      }
++    },
++    "node_modules/github-from-package": {
++      "version": "0.0.0",
++      "resolved": "https://registry.npmjs.org/github-from-package/-/github-from-package-0.0.0.tgz",
++      "integrity": "sha512-SyHy3T1v2NUXn29OsWdxmK6RwHD+vkj3v8en8AOBZ1wBQ/hCAQ5bAQTD02kW4W9tUp/3Qh6J8r9EvntiyCmOOw==",
++      "license": "MIT"
++    },
++    "node_modules/gopd": {
++      "version": "1.2.0",
++      "resolved": "https://registry.npmjs.org/gopd/-/gopd-1.2.0.tgz",
++      "integrity": "sha512-ZUKRh6/kUFoAiTAtTYPZJ3hw9wNxx+BIBOijnlG9PnrJsCcSjs1wyyD6vJpaYtgnzDrKYRSqf3OO6Rfa93xsRg==",
++      "license": "MIT",
++      "engines": {
++        "node": ">= 0.4"
++      },
++      "funding": {
++        "url": "https://github.com/sponsors/ljharb"
++      }
++    },
++    "node_modules/has-symbols": {
++      "version": "1.1.0",
++      "resolved": "https://registry.npmjs.org/has-symbols/-/has-symbols-1.1.0.tgz",
++      "integrity": "sha512-1cDNdwJ2Jaohmb3sg4OmKaMBwuC48sYni5HUw2DvsC8LjGTLK9h+eb1X6RyuOHe4hT0ULCW68iomhjUoKUqlPQ==",
++      "license": "MIT",
++      "engines": {
++        "node": ">= 0.4"
++      },
++      "funding": {
++        "url": "https://github.com/sponsors/ljharb"
++      }
++    },
++    "node_modules/hasown": {
++      "version": "2.0.4",
++      "resolved": "https://registry.npmjs.org/hasown/-/hasown-2.0.4.tgz",
++      "integrity": "sha512-T2UbfbBEF32wiepXIsMlTW9+dDYC6wMh/t/vYA4tuOMKqWz/n3vr1NFSxQiyP+zk2mXsoMA/i/7qV6LKut1t1A==",
++      "license": "MIT",
++      "dependencies": {
++        "function-bind": "^1.1.2"
++      },
++      "engines": {
++        "node": ">= 0.4"
++      }
++    },
++    "node_modules/helmet": {
++      "version": "7.2.0",
++      "resolved": "https://registry.npmjs.org/helmet/-/helmet-7.2.0.tgz",
++      "integrity": "sha512-ZRiwvN089JfMXokizgqEPXsl2Guk094yExfoDXR0cBYWxtBbaSww/w+vT4WEJsBW2iTUi1GgZ6swmoug3Oy4Xw==",
++      "license": "MIT",
++      "engines": {
++        "node": ">=16.0.0"
++      }
++    },
++    "node_modules/http-errors": {
++      "version": "2.0.1",
++      "resolved": "https://registry.npmjs.org/http-errors/-/http-errors-2.0.1.tgz",
++      "integrity": "sha512-4FbRdAX+bSdmo4AUFuS0WNiPz8NgFt+r8ThgNWmlrjQjt1Q7ZR9+zTlce2859x4KSXrwIsaeTqDoKQmtP8pLmQ==",
++      "license": "MIT",
++      "dependencies": {
++        "depd": "~2.0.0",
++        "inherits": "~2.0.4",
++        "setprototypeof": "~1.2.0",
++        "statuses": "~2.0.2",
++        "toidentifier": "~1.0.1"
++      },
++      "engines": {
++        "node": ">= 0.8"
++      },
++      "funding": {
++        "type": "opencollective",
++        "url": "https://opencollective.com/express"
++      }
++    },
++    "node_modules/iconv-lite": {
++      "version": "0.4.24",
++      "resolved": "https://registry.npmjs.org/iconv-lite/-/iconv-lite-0.4.24.tgz",
++      "integrity": "sha512-v3MXnZAcvnywkTUEZomIActle7RXXeedOR31wwl7VlyoXO4Qi9arvSenNQWne1TcRwhCL1HwLI21bEqdpj8/rA==",
++      "license": "MIT",
++      "dependencies": {
++        "safer-buffer": ">= 2.1.2 < 3"
++      },
++      "engines": {
++        "node": ">=0.10.0"
++      }
++    },
++    "node_modules/ieee754": {
++      "version": "1.2.1",
++      "resolved": "https://registry.npmjs.org/ieee754/-/ieee754-1.2.1.tgz",
++      "integrity": "sha512-dcyqhDvX1C46lXZcVqCpK+FtMRQVdIMN6/Df5js2zouUsqG7I6sFxitIC+7KYK29KdXOLHdu9zL4sFnoVQnqaA==",
++      "funding": [
++        {
++          "type": "github",
++          "url": "https://github.com/sponsors/feross"
++        },
++        {
++          "type": "patreon",
++          "url": "https://www.patreon.com/feross"
++        },
++        {
++          "type": "consulting",
++          "url": "https://feross.org/support"
++        }
++      ],
++      "license": "BSD-3-Clause"
++    },
++    "node_modules/inherits": {
++      "version": "2.0.4",
++      "resolved": "https://registry.npmjs.org/inherits/-/inherits-2.0.4.tgz",
++      "integrity": "sha512-k/vGaX4/Yla3WzyMCvTQOXYeIHvqOKtnqBduzTHpzpQZzAskKMhZ2K+EnBiSM9zGSoIFeMpXKxa4dYeZIQqewQ==",
++      "license": "ISC"
++    },
++    "node_modules/ini": {
++      "version": "1.3.8",
++      "resolved": "https://registry.npmjs.org/ini/-/ini-1.3.8.tgz",
++      "integrity": "sha512-JV/yugV2uzW5iMRSiZAyDtQd+nxtUnjeLt0acNdw98kKLrvuRVyB80tsREOE7yvGVgalhZ6RNXCmEHkUKBKxew==",
++      "license": "ISC"
++    },
++    "node_modules/ipaddr.js": {
++      "version": "1.9.1",
++      "resolved": "https://registry.npmjs.org/ipaddr.js/-/ipaddr.js-1.9.1.tgz",
++      "integrity": "sha512-0KI/607xoxSToH7GjN1FfSbLoU0+btTicjsQSWQlh/hZykN8KpmMf7uYwPW3R+akZ6R/w18ZlXSHBYXiYUPO3g==",
++      "license": "MIT",
++      "engines": {
++        "node": ">= 0.10"
++      }
++    },
++    "node_modules/math-intrinsics": {
++      "version": "1.1.0",
++      "resolved": "https://registry.npmjs.org/math-intrinsics/-/math-intrinsics-1.1.0.tgz",
++      "integrity": "sha512-/IXtbwEk5HTPyEwyKX6hGkYXxM9nbj64B+ilVJnC/R6B0pH5G4V3b0pVbL7DBj4tkhBAppbQUlf6F6Xl9LHu1g==",
++      "license": "MIT",
++      "engines": {
++        "node": ">= 0.4"
++      }
++    },
++    "node_modules/media-typer": {
++      "version": "0.3.0",
++      "resolved": "https://registry.npmjs.org/media-typer/-/media-typer-0.3.0.tgz",
++      "integrity": "sha512-dq+qelQ9akHpcOl/gUVRTxVIOkAJ1wR3QAvb4RsVjS8oVoFjDGTc679wJYmUmknUF5HwMLOgb5O+a3KxfWapPQ==",
++      "license": "MIT",
++      "engines": {
++        "node": ">= 0.6"
++      }
++    },
++    "node_modules/merge-descriptors": {
++      "version": "1.0.3",
++      "resolved": "https://registry.npmjs.org/merge-descriptors/-/merge-descriptors-1.0.3.tgz",
++      "integrity": "sha512-gaNvAS7TZ897/rVaZ0nMtAyxNyi/pdbjbAwUpFQpN70GqnVfOiXpeUUMKRBmzXaSQ8DdTX4/0ms62r2K+hE6mQ==",
++      "license": "MIT",
++      "funding": {
++        "url": "https://github.com/sponsors/sindresorhus"
++      }
++    },
++    "node_modules/methods": {
++      "version": "1.1.2",
++      "resolved": "https://registry.npmjs.org/methods/-/methods-1.1.2.tgz",
++      "integrity": "sha512-iclAHeNqNm68zFtnZ0e+1L2yUIdvzNoauKU4WBA3VvH/vPFieF7qfRlwUZU+DA9P9bPXIS90ulxoUoCH23sV2w==",
++      "license": "MIT",
++      "engines": {
++        "node": ">= 0.6"
++      }
++    },
++    "node_modules/mime": {
++      "version": "1.6.0",
++      "resolved": "https://registry.npmjs.org/mime/-/mime-1.6.0.tgz",
++      "integrity": "sha512-x0Vn8spI+wuJ1O6S7gnbaQg8Pxh4NNHb7KSINmEWKiPE4RKOplvijn+NkmYmmRgP68mc70j2EbeTFRsrswaQeg==",
++      "license": "MIT",
++      "bin": {
++        "mime": "cli.js"
++      },
++      "engines": {
++        "node": ">=4"
++      }
++    },
++    "node_modules/mime-db": {
++      "version": "1.52.0",
++      "resolved": "https://registry.npmjs.org/mime-db/-/mime-db-1.52.0.tgz",
++      "integrity": "sha512-sPU4uV7dYlvtWJxwwxHD0PuihVNiE7TyAbQ5SWxDCB9mUYvOgroQOwYQQOKPJ8CIbE+1ETVlOoK1UC2nU3gYvg==",
++      "license": "MIT",
++      "engines": {
++        "node": ">= 0.6"
++      }
++    },
++    "node_modules/mime-types": {
++      "version": "2.1.35",
++      "resolved": "https://registry.npmjs.org/mime-types/-/mime-types-2.1.35.tgz",
++      "integrity": "sha512-ZDY+bPm5zTTF+YpCrAU9nK0UgICYPT0QtT1NZWFv4s++TNkcgVaT0g6+4R2uI4MjQjzysHB1zxuWL50hzaeXiw==",
++      "license": "MIT",
++      "dependencies": {
++        "mime-db": "1.52.0"
++      },
++      "engines": {
++        "node": ">= 0.6"
++      }
++    },
++    "node_modules/mimic-response": {
++      "version": "3.1.0",
++      "resolved": "https://registry.npmjs.org/mimic-response/-/mimic-response-3.1.0.tgz",
++      "integrity": "sha512-z0yWI+4FDrrweS8Zmt4Ej5HdJmky15+L2e6Wgn3+iK5fWzb6T3fhNFq2+MeTRb064c6Wr4N/wv0DzQTjNzHNGQ==",
++      "license": "MIT",
++      "engines": {
++        "node": ">=10"
++      },
++      "funding": {
++        "url": "https://github.com/sponsors/sindresorhus"
++      }
++    },
++    "node_modules/minimist": {
++      "version": "1.2.8",
++      "resolved": "https://registry.npmjs.org/minimist/-/minimist-1.2.8.tgz",
++      "integrity": "sha512-2yyAR8qBkN3YuheJanUpWC5U3bb5osDywNB8RzDVlDwDHbocAJveqqj1u8+SVD7jkWT4yvsHCpWqqWqAxb0zCA==",
++      "license": "MIT",
++      "funding": {
++        "url": "https://github.com/sponsors/ljharb"
++      }
++    },
++    "node_modules/mkdirp-classic": {
++      "version": "0.5.3",
++      "resolved": "https://registry.npmjs.org/mkdirp-classic/-/mkdirp-classic-0.5.3.tgz",
++      "integrity": "sha512-gKLcREMhtuZRwRAfqP3RFW+TK4JqApVBtOIftVgjuABpAtpxhPGaDcfvbhNvD0B8iD1oUr/txX35NjcaY6Ns/A==",
++      "license": "MIT"
++    },
++    "node_modules/morgan": {
++      "version": "1.12.1",
++      "resolved": "https://registry.npmjs.org/morgan/-/morgan-1.12.1.tgz",
++      "integrity": "sha512-tljKC0ex20AjO58Ob/eZ53JloycbVswbVNCHx6V6VLGzqt/w8dIynVGL0G8qVjNKwiA7sYSogCrN6QtJ82IV+g==",
++      "license": "MIT",
++      "dependencies": {
++        "basic-auth": "~2.0.1",
++        "debug": "2.6.9",
++        "depd": "~2.0.0",
++        "on-finished": "~2.4.1",
++        "on-headers": "~1.1.0"
++      },
++      "engines": {
++        "node": ">= 0.8.0"
++      },
++      "funding": {
++        "type": "opencollective",
++        "url": "https://opencollective.com/express"
++      }
++    },
++    "node_modules/ms": {
++      "version": "2.0.0",
++      "resolved": "https://registry.npmjs.org/ms/-/ms-2.0.0.tgz",
++      "integrity": "sha512-Tpp60P6IUJDTuOq/5Z8cdskzJujfwqfOTkrwIwj7IRISpnkJnT6SyJ4PCPnGMoFjC9ddhal5KVIYtAt97ix05A==",
++      "license": "MIT"
++    },
++    "node_modules/napi-build-utils": {
++      "version": "2.0.0",
++      "resolved": "https://registry.npmjs.org/napi-build-utils/-/napi-build-utils-2.0.0.tgz",
++      "integrity": "sha512-GEbrYkbfF7MoNaoh2iGG84Mnf/WZfB0GdGEsM8wz7Expx/LlWf5U8t9nvJKXSp3qr5IsEbK04cBGhol/KwOsWA==",
++      "license": "MIT"
++    },
++    "node_modules/negotiator": {
++      "version": "0.6.3",
++      "resolved": "https://registry.npmjs.org/negotiator/-/negotiator-0.6.3.tgz",
++      "integrity": "sha512-+EUsqGPLsM+j/zdChZjsnX51g4XrHFOIXwfnCVPGlQk/k5giakcKsuxCObBRu6DSm9opw/O6slWbJdghQM4bBg==",
++      "license": "MIT",
++      "engines": {
++        "node": ">= 0.6"
++      }
++    },
++    "node_modules/node-abi": {
++      "version": "3.96.0",
++      "resolved": "https://registry.npmjs.org/node-abi/-/node-abi-3.96.0.tgz",
++      "integrity": "sha512-rebQ/lz7i0EkoLzUVSrKRzA69zMkwLp95kKMWoMDkkM00Suxz0D7zEQPwRml5fQum24mj7bPvmlgLAmu2JCiYg==",
++      "license": "MIT",
++      "dependencies": {
++        "semver": "^7.3.5"
++      },
++      "engines": {
++        "node": ">=10"
++      }
++    },
++    "node_modules/node-cron": {
++      "version": "3.0.3",
++      "resolved": "https://registry.npmjs.org/node-cron/-/node-cron-3.0.3.tgz",
++      "integrity": "sha512-dOal67//nohNgYWb+nWmg5dkFdIwDm8EpeGYMekPMrngV3637lqnX0lbUcCtgibHTz6SEz7DAIjKvKDFYCnO1A==",
++      "license": "ISC",
++      "dependencies": {
++        "uuid": "8.3.2"
++      },
++      "engines": {
++        "node": ">=6.0.0"
++      }
++    },
++    "node_modules/node-cron/node_modules/uuid": {
++      "version": "8.3.2",
++      "resolved": "https://registry.npmjs.org/uuid/-/uuid-8.3.2.tgz",
++      "integrity": "sha512-+NYs2QeMWy+GWFOEm9xnn6HCDp0l7QBD7ml8zLUmJ+93Q5NF0NocErnwkTkXVFNiX3/fpC6afS8Dhb/gz7R7eg==",
++      "deprecated": "uuid@10 and below is no longer supported.  For ESM codebases, update to uuid@latest.  For CommonJS codebases, use uuid@11 (but be aware this version will likely be deprecated in 2028).",
++      "license": "MIT",
++      "bin": {
++        "uuid": "dist/bin/uuid"
++      }
++    },
++    "node_modules/object-inspect": {
++      "version": "1.13.4",
++      "resolved": "https://registry.npmjs.org/object-inspect/-/object-inspect-1.13.4.tgz",
++      "integrity": "sha512-W67iLl4J2EXEGTbfeHCffrjDfitvLANg0UlX3wFUUSTx92KXRFegMHUVgSqE+wvhAbi4WqjGg9czysTV2Epbew==",
++      "license": "MIT",
++      "engines": {
++        "node": ">= 0.4"
++      },
++      "funding": {
++        "url": "https://github.com/sponsors/ljharb"
++      }
++    },
++    "node_modules/on-finished": {
++      "version": "2.4.1",
++      "resolved": "https://registry.npmjs.org/on-finished/-/on-finished-2.4.1.tgz",
++      "integrity": "sha512-oVlzkg3ENAhCk2zdv7IJwd/QUD4z2RxRwpkcGY8psCVcCYZNq4wYnVWALHM+brtuJjePWiYF/ClmuDr8Ch5+kg==",
++      "license": "MIT",
++      "dependencies": {
++        "ee-first": "1.1.1"
++      },
++      "engines": {
++        "node": ">= 0.8"
++      }
++    },
++    "node_modules/on-headers": {
++      "version": "1.1.0",
++      "resolved": "https://registry.npmjs.org/on-headers/-/on-headers-1.1.0.tgz",
++      "integrity": "sha512-737ZY3yNnXy37FHkQxPzt4UZ2UWPWiCZWLvFZ4fu5cueciegX0zGPnrlY6bwRg4FdQOe9YU8MkmJwGhoMybl8A==",
++      "license": "MIT",
++      "engines": {
++        "node": ">= 0.8"
++      }
++    },
++    "node_modules/once": {
++      "version": "1.4.0",
++      "resolved": "https://registry.npmjs.org/once/-/once-1.4.0.tgz",
++      "integrity": "sha512-lNaJgI+2Q5URQBkccEKHTQOPaXdUxnZZElQTZY0MFUAuaEqe1E+Nyvgdz/aIyNi6Z9MzO5dv1H8n58/GELp3+w==",
++      "license": "ISC",
++      "dependencies": {
++        "wrappy": "1"
++      }
++    },
++    "node_modules/os-utils": {
++      "version": "0.0.14",
++      "resolved": "https://registry.npmjs.org/os-utils/-/os-utils-0.0.14.tgz",
++      "integrity": "sha512-ajB8csaHLBvJOYsHJkp8YdO2FvlBbf/ZxaYQwXXRDyQ84UoE+uTuLXxqd0shekXMX6Qr/pt/DDyLMRAMsgfWzg==",
++      "license": "MIT",
++      "engines": {
++        "node": "*"
++      }
++    },
++    "node_modules/parseurl": {
++      "version": "1.3.3",
++      "resolved": "https://registry.npmjs.org/parseurl/-/parseurl-1.3.3.tgz",
++      "integrity": "sha512-CiyeOxFT/JZyN5m0z9PfXw4SCBJ6Sygz1Dpl0wqjlhDEGGBP1GnsUVEL0p63hoG1fcj3fHynXi9NYO4nWOL+qQ==",
++      "license": "MIT",
++      "engines": {
++        "node": ">= 0.8"
++      }
++    },
++    "node_modules/path-to-regexp": {
++      "version": "0.1.13",
++      "resolved": "https://registry.npmjs.org/path-to-regexp/-/path-to-regexp-0.1.13.tgz",
++      "integrity": "sha512-A/AGNMFN3c8bOlvV9RreMdrv7jsmF9XIfDeCd87+I8RNg6s78BhJxMu69NEMHBSJFxKidViTEdruRwEk/WIKqA==",
++      "license": "MIT"
++    },
++    "node_modules/prebuild-install": {
++      "version": "7.1.3",
++      "resolved": "https://registry.npmjs.org/prebuild-install/-/prebuild-install-7.1.3.tgz",
++      "integrity": "sha512-8Mf2cbV7x1cXPUILADGI3wuhfqWvtiLA1iclTDbFRZkgRQS0NqsPZphna9V+HyTEadheuPmjaJMsbzKQFOzLug==",
++      "deprecated": "No longer maintained. Please contact the author of the relevant native addon; alternatives are available.",
++      "license": "MIT",
++      "dependencies": {
++        "detect-libc": "^2.0.0",
++        "expand-template": "^2.0.3",
++        "github-from-package": "0.0.0",
++        "minimist": "^1.2.3",
++        "mkdirp-classic": "^0.5.3",
++        "napi-build-utils": "^2.0.0",
++        "node-abi": "^3.3.0",
++        "pump": "^3.0.0",
++        "rc": "^1.2.7",
++        "simple-get": "^4.0.0",
++        "tar-fs": "^2.0.0",
++        "tunnel-agent": "^0.6.0"
++      },
++      "bin": {
++        "prebuild-install": "bin.js"
++      },
++      "engines": {
++        "node": ">=10"
++      }
++    },
++    "node_modules/proxy-addr": {
++      "version": "2.0.8",
++      "resolved": "https://registry.npmjs.org/proxy-addr/-/proxy-addr-2.0.8.tgz",
++      "integrity": "sha512-5nnx0yGyVUcY6t9RnWcARWtwT9F1D8O9rt08htPvnd49W1IgZtmLkhu9WfMzQj1cFxjHIO6connUNVW5k7AVyQ==",
++      "license": "MIT",
++      "dependencies": {
++        "forwarded": "0.2.0",
++        "ipaddr.js": "1.9.1"
++      },
++      "engines": {
++        "node": ">= 0.10"
++      },
++      "funding": {
++        "type": "opencollective",
++        "url": "https://opencollective.com/express"
++      }
++    },
++    "node_modules/pump": {
++      "version": "3.0.4",
++      "resolved": "https://registry.npmjs.org/pump/-/pump-3.0.4.tgz",
++      "integrity": "sha512-VS7sjc6KR7e1ukRFhQSY5LM2uBWAUPiOPa/A3mkKmiMwSmRFUITt0xuj+/lesgnCv+dPIEYlkzrcyXgquIHMcA==",
++      "license": "MIT",
++      "dependencies": {
++        "end-of-stream": "^1.1.0",
++        "once": "^1.3.1"
++      }
++    },
++    "node_modules/qs": {
++      "version": "6.16.0",
++      "resolved": "https://registry.npmjs.org/qs/-/qs-6.16.0.tgz",
++      "integrity": "sha512-h6fhOIaRrID2CbEY2fqs+7t+UXZo+MLAnU5gRIq85uFtdiUPCdsApMlHhXogKVM4HM2DVbIjGNTTYH2OcmP1vA==",
++      "license": "BSD-3-Clause",
++      "dependencies": {
++        "es-define-property": "^1.0.1",
++        "side-channel": "^1.1.1"
++      },
++      "engines": {
++        "node": ">=0.6"
++      },
++      "funding": {
++        "url": "https://github.com/sponsors/ljharb"
++      }
++    },
++    "node_modules/random-bytes": {
++      "version": "1.0.0",
++      "resolved": "https://registry.npmjs.org/random-bytes/-/random-bytes-1.0.0.tgz",
++      "integrity": "sha512-iv7LhNVO047HzYR3InF6pUcUsPQiHTM1Qal51DcGSuZFBil1aBBWG5eHPNek7bvILMaYJ/8RU1e8w1AMdHmLQQ==",
++      "license": "MIT",
++      "engines": {
++        "node": ">= 0.8"
++      }
++    },
++    "node_modules/range-parser": {
++      "version": "1.2.1",
++      "resolved": "https://registry.npmjs.org/range-parser/-/range-parser-1.2.1.tgz",
++      "integrity": "sha512-Hrgsx+orqoygnmhFbKaHE6c296J+HTAQXoxEF6gNupROmmGJRoyzfG3ccAveqCBrwr/2yxQ5BVd/GTl5agOwSg==",
++      "license": "MIT",
++      "engines": {
++        "node": ">= 0.6"
++      }
++    },
++    "node_modules/raw-body": {
++      "version": "2.5.3",
++      "resolved": "https://registry.npmjs.org/raw-body/-/raw-body-2.5.3.tgz",
++      "integrity": "sha512-s4VSOf6yN0rvbRZGxs8Om5CWj6seneMwK3oDb4lWDH0UPhWcxwOWw5+qk24bxq87szX1ydrwylIOp2uG1ojUpA==",
++      "license": "MIT",
++      "dependencies": {
++        "bytes": "~3.1.2",
++        "http-errors": "~2.0.1",
++        "iconv-lite": "~0.4.24",
++        "unpipe": "~1.0.0"
++      },
++      "engines": {
++        "node": ">= 0.8"
++      }
++    },
++    "node_modules/rc": {
++      "version": "1.2.8",
++      "resolved": "https://registry.npmjs.org/rc/-/rc-1.2.8.tgz",
++      "integrity": "sha512-y3bGgqKj3QBdxLbLkomlohkvsA8gdAiUQlSBJnBhfn+BPxg4bc62d8TcBW15wavDfgexCgccckhcZvywyQYPOw==",
++      "license": "(BSD-2-Clause OR MIT OR Apache-2.0)",
++      "dependencies": {
++        "deep-extend": "^0.6.0",
++        "ini": "~1.3.0",
++        "minimist": "^1.2.0",
++        "strip-json-comments": "~2.0.1"
++      },
++      "bin": {
++        "rc": "cli.js"
++      }
++    },
++    "node_modules/readable-stream": {
++      "version": "3.6.2",
++      "resolved": "https://registry.npmjs.org/readable-stream/-/readable-stream-3.6.2.tgz",
++      "integrity": "sha512-9u/sniCrY3D5WdsERHzHE4G2YCXqoG5FTHUiCC4SIbr6XcLZBY05ya9EKjYek9O5xOAwjGq+1JdGBAS7Q9ScoA==",
++      "license": "MIT",
++      "dependencies": {
++        "inherits": "^2.0.3",
++        "string_decoder": "^1.1.1",
++        "util-deprecate": "^1.0.1"
++      },
++      "engines": {
++        "node": ">= 6"
++      }
++    },
++    "node_modules/safe-buffer": {
++      "version": "5.2.1",
++      "resolved": "https://registry.npmjs.org/safe-buffer/-/safe-buffer-5.2.1.tgz",
++      "integrity": "sha512-rp3So07KcdmmKbGvgaNxQSJr7bGVSVk5S9Eq1F+ppbRo70+YeaDxkw5Dd8NPN+GD6bjnYm2VuPuCXmpuYvmCXQ==",
++      "funding": [
++        {
++          "type": "github",
++          "url": "https://github.com/sponsors/feross"
++        },
++        {
++          "type": "patreon",
++          "url": "https://www.patreon.com/feross"
++        },
++        {
++          "type": "consulting",
++          "url": "https://feross.org/support"
++        }
++      ],
++      "license": "MIT"
++    },
++    "node_modules/safer-buffer": {
++      "version": "2.1.2",
++      "resolved": "https://registry.npmjs.org/safer-buffer/-/safer-buffer-2.1.2.tgz",
++      "integrity": "sha512-YZo3K82SD7Riyi0E1EQPojLz7kpepnSQI9IyPbHHg1XXXevb5dJI7tpyN2ADxGcQbHG7vcyRHk0cbwqcQriUtg==",
++      "license": "MIT"
++    },
++    "node_modules/semver": {
++      "version": "7.8.5",
++      "resolved": "https://registry.npmjs.org/semver/-/semver-7.8.5.tgz",
++      "integrity": "sha512-Y7/KDsb8LjooZpwaqGyulO6DQlksgCncchHGk+sZIY4SBvUocMBEFH5Ur1fI4dV+Jvl0w6cjvucaIi40puRioA==",
++      "license": "ISC",
++      "bin": {
++        "semver": "bin/semver.js"
++      },
++      "engines": {
++        "node": ">=10"
++      }
++    },
++    "node_modules/send": {
++      "version": "0.19.2",
++      "resolved": "https://registry.npmjs.org/send/-/send-0.19.2.tgz",
++      "integrity": "sha512-VMbMxbDeehAxpOtWJXlcUS5E8iXh6QmN+BkRX1GARS3wRaXEEgzCcB10gTQazO42tpNIya8xIyNx8fll1OFPrg==",
++      "license": "MIT",
++      "dependencies": {
++        "debug": "2.6.9",
++        "depd": "2.0.0",
++        "destroy": "1.2.0",
++        "encodeurl": "~2.0.0",
++        "escape-html": "~1.0.3",
++        "etag": "~1.8.1",
++        "fresh": "~0.5.2",
++        "http-errors": "~2.0.1",
++        "mime": "1.6.0",
++        "ms": "2.1.3",
++        "on-finished": "~2.4.1",
++        "range-parser": "~1.2.1",
++        "statuses": "~2.0.2"
++      },
++      "engines": {
++        "node": ">= 0.8.0"
++      }
++    },
++    "node_modules/send/node_modules/ms": {
++      "version": "2.1.3",
++      "resolved": "https://registry.npmjs.org/ms/-/ms-2.1.3.tgz",
++      "integrity": "sha512-6FlzubTLZG3J2a/NVCAleEhjzq5oxgHyaCU9yYXvcLsvoVaHJq/s5xXI6/XXP6tz7R9xAOtHnSO/tXtF3WRTlA==",
++      "license": "MIT"
++    },
++    "node_modules/serve-static": {
++      "version": "1.16.3",
++      "resolved": "https://registry.npmjs.org/serve-static/-/serve-static-1.16.3.tgz",
++      "integrity": "sha512-x0RTqQel6g5SY7Lg6ZreMmsOzncHFU7nhnRWkKgWuMTu5NN0DR5oruckMqRvacAN9d5w6ARnRBXl9xhDCgfMeA==",
++      "license": "MIT",
++      "dependencies": {
++        "encodeurl": "~2.0.0",
++        "escape-html": "~1.0.3",
++        "parseurl": "~1.3.3",
++        "send": "~0.19.1"
++      },
++      "engines": {
++        "node": ">= 0.8.0"
++      }
++    },
++    "node_modules/setprototypeof": {
++      "version": "1.2.0",
++      "resolved": "https://registry.npmjs.org/setprototypeof/-/setprototypeof-1.2.0.tgz",
++      "integrity": "sha512-E5LDX7Wrp85Kil5bhZv46j8jOeboKq5JMmYM3gVGdGH8xFpPWXUMsNrlODCrkoxMEeNi/XZIwuRvY4XNwYMJpw==",
++      "license": "ISC"
++    },
++    "node_modules/side-channel": {
++      "version": "1.1.1",
++      "resolved": "https://registry.npmjs.org/side-channel/-/side-channel-1.1.1.tgz",
++      "integrity": "sha512-6x6dK6zJdpTzF4sQeNYxwtvBzf6Eg4GtlesS94HOvTudUeyK2WXAaIfmDgsyslYrRBeFIlsi54AYsFGUuhmvrQ==",
++      "license": "MIT",
++      "dependencies": {
++        "es-errors": "^1.3.0",
++        "object-inspect": "^1.13.4",
++        "side-channel-list": "^1.0.1",
++        "side-channel-map": "^1.0.1",
++        "side-channel-weakmap": "^1.0.2"
++      },
++      "engines": {
++        "node": ">= 0.4"
++      },
++      "funding": {
++        "url": "https://github.com/sponsors/ljharb"
++      }
++    },
++    "node_modules/side-channel-list": {
++      "version": "1.0.1",
++      "resolved": "https://registry.npmjs.org/side-channel-list/-/side-channel-list-1.0.1.tgz",
++      "integrity": "sha512-mjn/0bi/oUURjc5Xl7IaWi/OJJJumuoJFQJfDDyO46+hBWsfaVM65TBHq2eoZBhzl9EchxOijpkbRC8SVBQU0w==",
++      "license": "MIT",
++      "dependencies": {
++        "es-errors": "^1.3.0",
++        "object-inspect": "^1.13.4"
++      },
++      "engines": {
++        "node": ">= 0.4"
++      },
++      "funding": {
++        "url": "https://github.com/sponsors/ljharb"
++      }
++    },
++    "node_modules/side-channel-map": {
++      "version": "1.0.1",
++      "resolved": "https://registry.npmjs.org/side-channel-map/-/side-channel-map-1.0.1.tgz",
++      "integrity": "sha512-VCjCNfgMsby3tTdo02nbjtM/ewra6jPHmpThenkTYh8pG9ucZ/1P8So4u4FGBek/BjpOVsDCMoLA/iuBKIFXRA==",
++      "license": "MIT",
++      "dependencies": {
++        "call-bound": "^1.0.2",
++        "es-errors": "^1.3.0",
++        "get-intrinsic": "^1.2.5",
++        "object-inspect": "^1.13.3"
++      },
++      "engines": {
++        "node": ">= 0.4"
++      },
++      "funding": {
++        "url": "https://github.com/sponsors/ljharb"
++      }
++    },
++    "node_modules/side-channel-weakmap": {
++      "version": "1.0.2",
++      "resolved": "https://registry.npmjs.org/side-channel-weakmap/-/side-channel-weakmap-1.0.2.tgz",
++      "integrity": "sha512-WPS/HvHQTYnHisLo9McqBHOJk2FkHO/tlpvldyrnem4aeQp4hai3gythswg6p01oSoTl58rcpiFAjF2br2Ak2A==",
++      "license": "MIT",
++      "dependencies": {
++        "call-bound": "^1.0.2",
++        "es-errors": "^1.3.0",
++        "get-intrinsic": "^1.2.5",
++        "object-inspect": "^1.13.3",
++        "side-channel-map": "^1.0.1"
++      },
++      "engines": {
++        "node": ">= 0.4"
++      },
++      "funding": {
++        "url": "https://github.com/sponsors/ljharb"
++      }
++    },
++    "node_modules/simple-concat": {
++      "version": "1.0.1",
++      "resolved": "https://registry.npmjs.org/simple-concat/-/simple-concat-1.0.1.tgz",
++      "integrity": "sha512-cSFtAPtRhljv69IK0hTVZQ+OfE9nePi/rtJmw5UjHeVyVroEqJXP1sFztKUy1qU+xvz3u/sfYJLa947b7nAN2Q==",
++      "funding": [
++        {
++          "type": "github",
++          "url": "https://github.com/sponsors/feross"
++        },
++        {
++          "type": "patreon",
++          "url": "https://www.patreon.com/feross"
++        },
++        {
++          "type": "consulting",
++          "url": "https://feross.org/support"
++        }
++      ],
++      "license": "MIT"
++    },
++    "node_modules/simple-get": {
++      "version": "4.0.1",
++      "resolved": "https://registry.npmjs.org/simple-get/-/simple-get-4.0.1.tgz",
++      "integrity": "sha512-brv7p5WgH0jmQJr1ZDDfKDOSeWWg+OVypG99A/5vYGPqJ6pxiaHLy8nxtFjBA7oMa01ebA9gfh1uMCFqOuXxvA==",
++      "funding": [
++        {
++          "type": "github",
++          "url": "https://github.com/sponsors/feross"
++        },
++        {
++          "type": "patreon",
++          "url": "https://www.patreon.com/feross"
++        },
++        {
++          "type": "consulting",
++          "url": "https://feross.org/support"
++        }
++      ],
++      "license": "MIT",
++      "dependencies": {
++        "decompress-response": "^6.0.0",
++        "once": "^1.3.1",
++        "simple-concat": "^1.0.0"
++      }
++    },
++    "node_modules/statuses": {
++      "version": "2.0.2",
++      "resolved": "https://registry.npmjs.org/statuses/-/statuses-2.0.2.tgz",
++      "integrity": "sha512-DvEy55V3DB7uknRo+4iOGT5fP1slR8wQohVdknigZPMpMstaKJQWhwiYBACJE3Ul2pTnATihhBYnRhZQHGBiRw==",
++      "license": "MIT",
++      "engines": {
++        "node": ">= 0.8"
++      }
++    },
++    "node_modules/string_decoder": {
++      "version": "1.3.0",
++      "resolved": "https://registry.npmjs.org/string_decoder/-/string_decoder-1.3.0.tgz",
++      "integrity": "sha512-hkRX8U1WjJFd8LsDJ2yQ/wWWxaopEsABU1XfkM8A+j0+85JAGppt16cr1Whg6KIbb4okU6Mql6BOj+uup/wKeA==",
++      "license": "MIT",
++      "dependencies": {
++        "safe-buffer": "~5.2.0"
++      }
++    },
++    "node_modules/strip-json-comments": {
++      "version": "2.0.1",
++      "resolved": "https://registry.npmjs.org/strip-json-comments/-/strip-json-comments-2.0.1.tgz",
++      "integrity": "sha512-4gB8na07fecVVkOI6Rs4e7T6NOTki5EmL7TUduTs6bu3EdnSycntVJ4re8kgZA+wx9IueI2Y11bfbgwtzuE0KQ==",
++      "license": "MIT",
++      "engines": {
++        "node": ">=0.10.0"
++      }
++    },
++    "node_modules/systeminformation": {
++      "version": "5.33.15",
++      "resolved": "https://registry.npmjs.org/systeminformation/-/systeminformation-5.33.15.tgz",
++      "integrity": "sha512-s5RloL0F7xhN0ZjfHtLGnbf7EW74EI0N8NFL+1xR7Oxz9QA33obNZsl7lyfnJOhN04E/kGFPoJPlvY7TZ5fzmw==",
++      "license": "MIT",
++      "os": [
++        "darwin",
++        "linux",
++        "win32",
++        "freebsd",
++        "openbsd",
++        "netbsd",
++        "sunos",
++        "android"
++      ],
++      "bin": {
++        "systeminformation": "lib/cli.js"
++      },
++      "engines": {
++        "node": ">=10.0.0"
++      },
++      "funding": {
++        "type": "Buy me a coffee",
++        "url": "https://www.buymeacoffee.com/systeminfo"
++      }
++    },
++    "node_modules/tar-fs": {
++      "version": "2.1.5",
++      "resolved": "https://registry.npmjs.org/tar-fs/-/tar-fs-2.1.5.tgz",
++      "integrity": "sha512-OboTd8mmMhZDNPV+UjQcK9yKAatXu2aJ+r1w4im1Otd4M4fl2hwvdoXUxIYHFTHWK/3y3FarBP70v3vwmGlOxw==",
++      "license": "MIT",
++      "dependencies": {
++        "chownr": "^1.1.1",
++        "mkdirp-classic": "^0.5.2",
++        "pump": "^3.0.0",
++        "tar-stream": "^2.1.4"
++      }
++    },
++    "node_modules/tar-stream": {
++      "version": "2.2.0",
++      "resolved": "https://registry.npmjs.org/tar-stream/-/tar-stream-2.2.0.tgz",
++      "integrity": "sha512-ujeqbceABgwMZxEJnk2HDY2DlnUZ+9oEcb1KzTVfYHio0UE6dG71n60d8D2I4qNvleWrrXpmjpt7vZeF1LnMZQ==",
++      "license": "MIT",
++      "dependencies": {
++        "bl": "^4.0.3",
++        "end-of-stream": "^1.4.1",
++        "fs-constants": "^1.0.0",
++        "inherits": "^2.0.3",
++        "readable-stream": "^3.1.1"
++      },
++      "engines": {
++        "node": ">=6"
++      }
++    },
++    "node_modules/toidentifier": {
++      "version": "1.0.1",
++      "resolved": "https://registry.npmjs.org/toidentifier/-/toidentifier-1.0.1.tgz",
++      "integrity": "sha512-o5sSPKEkg/DIQNmH43V0/uerLrpzVedkUh8tGNvaeXpfpuwjKenlSox/2O/BTlZUtEe+JG7s5YhEz608PlAHRA==",
++      "license": "MIT",
++      "engines": {
++        "node": ">=0.6"
++      }
++    },
++    "node_modules/tunnel-agent": {
++      "version": "0.6.0",
++      "resolved": "https://registry.npmjs.org/tunnel-agent/-/tunnel-agent-0.6.0.tgz",
++      "integrity": "sha512-McnNiV1l8RYeY8tBgEpuodCC1mLUdbSN+CYBL7kJsJNInOP8UjDDEwdk6Mw60vdLLrr5NHKZhMAOSrR2NZuQ+w==",
++      "license": "Apache-2.0",
++      "dependencies": {
++        "safe-buffer": "^5.0.1"
++      },
++      "engines": {
++        "node": "*"
++      }
++    },
++    "node_modules/type-is": {
++      "version": "1.6.18",
++      "resolved": "https://registry.npmjs.org/type-is/-/type-is-1.6.18.tgz",
++      "integrity": "sha512-TkRKr9sUTxEH8MdfuCSP7VizJyzRNMjj2J2do2Jr3Kym598JVdEksuzPQCnlFPW4ky9Q+iA+ma9BGm06XQBy8g==",
++      "license": "MIT",
++      "dependencies": {
++        "media-typer": "0.3.0",
++        "mime-types": "~2.1.24"
++      },
++      "engines": {
++        "node": ">= 0.6"
++      }
++    },
++    "node_modules/uid-safe": {
++      "version": "2.1.5",
++      "resolved": "https://registry.npmjs.org/uid-safe/-/uid-safe-2.1.5.tgz",
++      "integrity": "sha512-KPHm4VL5dDXKz01UuEd88Df+KzynaohSL9fBh096KWAxSKZQDI2uBrVqtvRM4rwrIrRRKsdLNML/lnaaVSRioA==",
++      "license": "MIT",
++      "dependencies": {
++        "random-bytes": "~1.0.0"
++      },
++      "engines": {
++        "node": ">= 0.8"
++      }
++    },
++    "node_modules/unpipe": {
++      "version": "1.0.0",
++      "resolved": "https://registry.npmjs.org/unpipe/-/unpipe-1.0.0.tgz",
++      "integrity": "sha512-pjy2bYhSsufwWlKwPc+l3cN7+wuJlK6uz0YdJEOlQDbl6jo/YlPi4mb8agUkVC8BF7V8NuzeyPNqRksA3hztKQ==",
++      "license": "MIT",
++      "engines": {
++        "node": ">= 0.8"
++      }
++    },
++    "node_modules/util-deprecate": {
++      "version": "1.0.2",
++      "resolved": "https://registry.npmjs.org/util-deprecate/-/util-deprecate-1.0.2.tgz",
++      "integrity": "sha512-EPD5q1uXyFxJpCrLnCc1nHnq3gOa6DZBocAIiI2TaSCA7VCJ1UJDMagCzIkXNsUYfD1daK//LTEQ8xiIbrHtcw==",
++      "license": "MIT"
++    },
++    "node_modules/utils-merge": {
++      "version": "1.0.1",
++      "resolved": "https://registry.npmjs.org/utils-merge/-/utils-merge-1.0.1.tgz",
++      "integrity": "sha512-pMZTvIkT1d+TFGvDOqodOclx0QWkkgi6Tdoa8gC8ffGAAqz9pzPTZWAybbsHHoED/ztMtkv/VoYTYyShUn81hA==",
++      "license": "MIT",
++      "engines": {
++        "node": ">= 0.4.0"
++      }
++    },
++    "node_modules/uuid": {
++      "version": "9.0.1",
++      "resolved": "https://registry.npmjs.org/uuid/-/uuid-9.0.1.tgz",
++      "integrity": "sha512-b+1eJOlsR9K8HJpow9Ok3fiWOWSIcIzXodvv0rQjVoOVNpWMpxf1wZNpt4y9h10odCNrqnYp1OBzRktckBe3sA==",
++      "deprecated": "uuid@10 and below is no longer supported.  For ESM codebases, update to uuid@latest.  For CommonJS codebases, use uuid@11 (but be aware this version will likely be deprecated in 2028).",
++      "funding": [
++        "https://github.com/sponsors/broofa",
++        "https://github.com/sponsors/ctavan"
++      ],
++      "license": "MIT",
++      "bin": {
++        "uuid": "dist/bin/uuid"
++      }
++    },
++    "node_modules/vary": {
++      "version": "1.1.2",
++      "resolved": "https://registry.npmjs.org/vary/-/vary-1.1.2.tgz",
++      "integrity": "sha512-BNGbWLfd0eUPabhkXUVm0j8uuvREyTh5ovRa/dyow/BqAbZJyC+5fU+IzQOzmAKzYqYRAISoRhdQr3eIZ/PXqg==",
++      "license": "MIT",
++      "engines": {
++        "node": ">= 0.8"
++      }
++    },
++    "node_modules/wrappy": {
++      "version": "1.0.2",
++      "resolved": "https://registry.npmjs.org/wrappy/-/wrappy-1.0.2.tgz",
++      "integrity": "sha512-l4Sp/DRseor9wL6EvV2+TuQn63dMkPjZ/sp9XkghTEbV9KlPS1xUsZ3u7/IQO4wxtcFB4bgpQPRcR3QCvezPcQ==",
++      "license": "ISC"
++    },
++    "node_modules/ws": {
++      "version": "8.22.0",
++      "resolved": "https://registry.npmjs.org/ws/-/ws-8.22.0.tgz",
++      "integrity": "sha512-Ydggc987+RO0AnWtZ/7Wq9FtNvcrL1b/RO0ud9mWjUPgDrsAAwQSF51sm2hm1XofbU/4jkpGEsLFsZZxU+1DOg==",
++      "license": "MIT",
++      "engines": {
++        "node": ">=10.0.0"
++      },
++      "peerDependencies": {
++        "bufferutil": "^4.0.1",
++        "utf-8-validate": ">=5.0.2"
++      },
++      "peerDependenciesMeta": {
++        "bufferutil": {
++          "optional": true
++        },
++        "utf-8-validate": {
++          "optional": true
++        }
++      }
++    }
++  }
++}
+diff --git a/panel/package.json b/panel/package.json
+index 7bd17c081d691db58b5d059513cb6c7f1f0b6fed..b8f531a9f2975d94248b112751493573a085fcae 100644
+--- a/panel/package.json
++++ b/panel/package.json
+@@ -6,7 +6,7 @@
+   "scripts": {
+     "start": "node server/index.js",
+     "dev": "node server/index.js",
+-    "test": "node ../tests/migration-bug149.test.js && node ../tests/race-bug149.test.js && node ../tests/version-bug143.test.js && node ../tests/bug155-basicauth.test.js && node ../tests/bug156-trafficpattern.test.js && node ../tests/bug-naive-caddylog.test.js && node ../tests/bug-naive-traffic.test.js && node ../tests/bug162-warp-routing.test.js && node ../tests/bug164-warp-oneway.test.js && node ../tests/bug166-warp-register.test.js && node ../tests/bug169-warp-fwmark.test.js && node ../tests/bug170-warp-mss.test.js && node ../tests/bug171-warp-inbound-reply.test.js && node ../tests/bug172-cascade-watchdog.test.js && node ../tests/bug173-warp-hy2-udp-collision.test.js && node ../tests/feat-mieru-link.test.js && node ../tests/feat-backup.test.js && node ../tests/feat-hy2-link.test.js && node ../tests/feat-hy2-migration.test.js && node ../tests/feat-sub-link.test.js && node ../tests/feat-bonus-links.test.js && node ../tests/bug-hy2-dotted-username.test.js && node ../tests/feat-subclients.test.js && node ../tests/feat-fake-site.test.js && node ../tests/feat-server-flag.test.js && node ../tests/feat-federation.test.js && node ../tests/bug-user-edit-race.test.js && node ../tests/bug-caddy-reload-cert-churn.test.js && node ../tests/feat-federation-broadcast.test.js && node ../tests/bug-caddyfile-selfheal.test.js && node ../tests/bug-update-sub-block.test.js && node ../tests/bug-bonus-xhttp.test.js && node ../tests/bug-expiry-cron-hy2-federation.test.js && node ../tests/bug-probesecret-ui.test.js"
++    "test": "node ../tests/run.js"
+   },
+   "dependencies": {
+     "bcryptjs": "^2.4.3",
+diff --git a/panel/public/app.js b/panel/public/app.js
+index 8b01916f7a3718e96b12f807f87f204619bfa0bc..983bbf607fc46d7d1989fa8a1caeb43d08b0508e 100644
+--- a/panel/public/app.js
++++ b/panel/public/app.js
+@@ -312,6 +312,9 @@ function handleDelegatedClick(e) {
+     case 'change-password':      changePassword(); break;
+     case 'change-probe-secret':  changeProbeSecret(); break;
+     case 'apply-probe-mode':     applyProbeMode(); break;
++    case 'generate-access-api-token': changeAccessApiToken(false); break;
++    case 'disable-access-api': changeAccessApiToken(true); break;
++    case 'copy-access-api-token': copyAccessApiToken(); break;
+     case 'change-cascade':       changeCascade(); break;
+     case 'cascade-status':       checkCascadeStatus(); break;
+     case 'reset-cascade':        resetCascade(); break;
+@@ -420,6 +423,7 @@ async function syncVersionDisplay() {
+ }
+ 
+ async function logout() {
++  clearAccessApiToken();
+   await fetch(apiUrl('/api/logout'), { method: 'POST' }).catch(() => {});
+   state.authenticated = false;
+   if (state.ws) state.ws.close();
+@@ -433,6 +437,7 @@ async function logout() {
+ // ══════════════════════════════════════════════════════════════
+ 
+ function navigateTo(page) {
++  clearAccessApiToken();
+   state.currentPage = page;
+ 
+   document.querySelectorAll('.nav-item').forEach(el => {
+@@ -1249,6 +1254,8 @@ async function downloadSubLink() {
+ // ══════════════════════════════════════════════════════════════
+ 
+ async function loadSettings() {
++  clearAccessApiToken();
++  loadAccessApiSettings();
+   try {
+     const cfg = await api('GET', '/api/config');
+     state.config = cfg;
+@@ -2065,6 +2072,71 @@ async function applyProbeMode() {
+   }
+ }
+ 
++function clearAccessApiToken() {
++  const input = el('access-api-token');
++  if (input) input.value = '';
++  el('access-api-result')?.classList.add('hidden');
++}
++
++function renderAccessApiSettings(enabled) {
++  el('access-api-status').textContent = enabled ? 'API включён' : 'API выключен';
++  const generate = document.querySelector('[data-action="generate-access-api-token"]');
++  generate.textContent = enabled ? 'Заменить токен' : 'Создать токен';
++  generate.dataset.enabled = String(enabled);
++  generate.disabled = false;
++  document.querySelector('[data-action="disable-access-api"]').disabled = !enabled;
++}
++
++async function loadAccessApiSettings() {
++  try {
++    const result = await api('GET', '/api/settings/access-api');
++    renderAccessApiSettings(result.enabled);
++  } catch (err) {
++    el('access-api-status').textContent = 'Не получилось проверить настройки API';
++    showMsg('access-api-msg', err.message, false);
++  }
++}
++
++async function changeAccessApiToken(disable) {
++  const generate = document.querySelector('[data-action="generate-access-api-token"]');
++  const stop = document.querySelector('[data-action="disable-access-api"]');
++  if (disable || generate.dataset.enabled === 'true') {
++    if (!confirm(disable
++      ? 'Отключить API? Бот больше не сможет управлять доступами на этом сервере.'
++      : 'Заменить токен? Старый перестанет работать. Новый нужно будет указать в боте.')) return;
++  }
++  clearAccessApiToken();
++  generate.disabled = true;
++  stop.disabled = true;
++  try {
++    const result = await api(disable ? 'DELETE' : 'POST', '/api/settings/access-api', undefined, {
++      headers: { 'X-Requested-With': 'XMLHttpRequest' }
++    });
++    renderAccessApiSettings(result.enabled);
++    if (result.token && state.currentPage === 'settings' && state.authenticated) {
++      el('access-api-token').value = result.token;
++      el('access-api-result').classList.remove('hidden');
++    }
++    showMsg('access-api-msg', disable ? 'API выключен.' : 'Токен создан. Сохрани его и добавь в бот.', true);
++  } catch (err) {
++    showMsg('access-api-msg', err.message + ' Обнови настройки, чтобы проверить состояние API.', false);
++    await loadAccessApiSettings();
++  }
++}
++
++async function copyAccessApiToken() {
++  const input = el('access-api-token');
++  if (!input.value) return;
++  try {
++    await navigator.clipboard.writeText(input.value);
++    showMsg('access-api-msg', 'Токен скопирован.', true);
++  } catch {
++    input.focus();
++    input.select();
++    showMsg('access-api-msg', 'Выделил токен. Скопируй его вручную.', true);
++  }
++}
++
+ async function changeCascade() {
+   const enabled   = el('s-cascade-enabled')?.checked || false;
+   const upstream  = el('s-cascade-naive-upstream')?.value?.trim() || '';
+@@ -2514,7 +2586,7 @@ function connectWebSocket() {
+ async function api(method, path, body, apiOpts = {}) {
+   const opts = {
+     method,
+-    headers: { 'Content-Type': 'application/json' },
++    headers: { 'Content-Type': 'application/json', ...apiOpts.headers },
+     credentials: 'include',
+   };
+   if (body) opts.body = JSON.stringify(body);
+@@ -2565,6 +2637,7 @@ async function api(method, path, body, apiOpts = {}) {
+ 
+ // Redirect back to login screen (Bug 10)
+ function redirectToLogin() {
++  clearAccessApiToken();
+   if (!state.authenticated) return;
+   state.authenticated = false;
+   if (state.ws) { state.ws.close(); state.ws = null; }
+diff --git a/panel/public/index.html b/panel/public/index.html
+index 88b5c73ae2c20b2f3c7745c192573f3687882c20..0395459f05c01976231f2b425eae79da34d4b76c 100644
+--- a/panel/public/index.html
++++ b/panel/public/index.html
+@@ -555,6 +555,22 @@
+           </div>
+         </div>
+ 
++        <div class="card">
++          <div class="card-header">API для Telegram-бота</div>
++          <div class="card-body">
++            <p class="card-desc">Создай токен и укажи его при добавлении сервера в боте. Он начнёт работать сразу.</p>
++            <p id="access-api-status" role="status">Проверяю настройки API...</p>
++            <button class="btn btn-primary" data-action="generate-access-api-token" disabled>Создать токен</button>
++            <button class="btn btn-danger" data-action="disable-access-api" disabled>Отключить API</button>
++            <div id="access-api-result" class="hidden mt-2">
++              <label for="access-api-token">Сохрани токен. После ухода со страницы он больше не будет показан.</label>
++              <input type="text" id="access-api-token" readonly autocomplete="off" spellcheck="false" />
++              <button class="btn btn-primary mt-2" data-action="copy-access-api-token">Скопировать токен</button>
++            </div>
++            <div id="access-api-msg" class="msg-inline hidden"></div>
++          </div>
++        </div>
++
+         <div class="card">
+           <div class="card-header" data-i18n="settings.subDomainTitle">Subscription Domain (Sub-ссылка)</div>
+           <div class="card-body">
+diff --git a/panel/scripts/create_api_token.js b/panel/scripts/create_api_token.js
+new file mode 100644
+index 0000000000000000000000000000000000000000..6baff590c042375f5893bdd325e44e40cc7ea121
+--- /dev/null
++++ b/panel/scripts/create_api_token.js
+@@ -0,0 +1,7 @@
++'use strict';
++const crypto = require('node:crypto');
++const token = crypto.randomBytes(32).toString('hex');
++console.log('Save this token in the Telegram service node secret:');
++console.log(token);
++console.log('\nStore only this hash in the panel service environment:');
++console.log('PANEL_API_TOKEN_SHA256=' + crypto.createHash('sha256').update(token).digest('hex'));
+diff --git a/panel/server/accessApi.js b/panel/server/accessApi.js
+new file mode 100644
+index 0000000000000000000000000000000000000000..052c8d3025a4ed79f93b3500cf91ea1173f08631
+--- /dev/null
++++ b/panel/server/accessApi.js
+@@ -0,0 +1,213 @@
++'use strict';
++
++const express = require('express');
++const crypto = require('crypto');
++
++const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
++const TOKEN_SETTING = 'access_api_token_sha256';
++
++function readTokenHash(db, fallback) {
++  if (!db) return fallback || '';
++  db.exec('CREATE TABLE IF NOT EXISTS panel_settings (key TEXT PRIMARY KEY, value TEXT)');
++  const stored = db.prepare('SELECT value FROM panel_settings WHERE key=?').get(TOKEN_SETTING);
++  return stored ? stored.value || '' : fallback || '';
++}
++
++function createTokenSettings({ db, tokenHash }) {
++  const router = express.Router();
++  router.use((req, res, next) => {
++    res.set('Cache-Control', 'no-store');
++    if (!db) return res.status(503).json({ error: 'Постоянное хранилище панели недоступно.' });
++    if (req.method !== 'GET' && req.get('X-Requested-With') !== 'XMLHttpRequest')
++      return res.status(403).json({ error: 'Запрос должен быть отправлен из настроек панели.' });
++    next();
++  });
++  router.get('/', (_req, res) => {
++    res.json({ enabled: /^[0-9a-f]{64}$/i.test(readTokenHash(db, tokenHash)) });
++  });
++  router.post('/', (_req, res) => {
++    readTokenHash(db, tokenHash);
++    const token = crypto.randomBytes(32).toString('hex');
++    const hash = crypto.createHash('sha256').update(token).digest('hex');
++    db.prepare('INSERT OR REPLACE INTO panel_settings (key,value) VALUES (?,?)').run(TOKEN_SETTING, hash);
++    res.json({ enabled: true, token });
++  });
++  router.delete('/', (_req, res) => {
++    readTokenHash(db, tokenHash);
++    db.prepare('INSERT OR REPLACE INTO panel_settings (key,value) VALUES (?,?)').run(TOKEN_SETTING, '');
++    res.json({ enabled: false });
++  });
++  router.use((_err, _req, res, _next) => {
++    res.status(503).json({ error: 'Не получилось сохранить настройки API. Попробуй ещё раз.' });
++  });
++  return router;
++}
++
++function createAccessApi({ db, tokenHash, cfg, users, apply, connection, healthy }) {
++  if (db) db.exec(`CREATE TABLE IF NOT EXISTS api_access (
++    id TEXT PRIMARY KEY, user_id TEXT NOT NULL UNIQUE,
++    protocol TEXT NOT NULL, requested_expiry TEXT,
++    desired_state TEXT NOT NULL DEFAULT 'active',
++    status TEXT NOT NULL DEFAULT 'pending', error_code TEXT,
++    updated_at TEXT NOT NULL
++  ); CREATE INDEX IF NOT EXISTS ix_api_access_status ON api_access(status);`);
++
++  function applied(result) {
++    if (!db) return;
++    const rows = db.prepare("SELECT * FROM api_access WHERE status IN ('pending','revoking')").all();
++    const update = db.prepare('UPDATE api_access SET status=?, error_code=?, updated_at=? WHERE id=?');
++    db.transaction(() => {
++      for (const row of rows) {
++        const ok = { naive: result.caddyOk, mieru: result.mitaOk, hy2: result.hy2Ok }[row.protocol];
++        update.run(ok ? (row.desired_state === 'revoked' ? 'revoked' : 'active') : 'error',
++          ok ? null : 'apply_failed', new Date().toISOString(), row.id);
++      }
++    })();
++  }
++
++  const router = express.Router();
++  router.use((req, res, next) => {
++    res.set('Cache-Control', 'no-store');
++    let currentHash;
++    try { currentHash = readTokenHash(db, tokenHash); }
++    catch { return res.status(503).json({ error: 'storage_unavailable' }); }
++    if (!/^[0-9a-f]{64}$/i.test(currentHash || ''))
++      return res.status(503).json({ error: 'api_disabled' });
++    const match = /^Bearer ([^\s]+)$/.exec(req.get('Authorization') || '');
++    const digest = crypto.createHash('sha256').update(match ? match[1] : '').digest();
++    if (!match || !crypto.timingSafeEqual(digest, Buffer.from(currentHash, 'hex'))) {
++      res.set('WWW-Authenticate', 'Bearer');
++      return res.status(401).json({ error: 'unauthorized' });
++    }
++    if (!db) return res.status(503).json({ error: 'storage_unavailable' });
++    next();
++  });
++
++  const protocols = () => ['naive', 'mieru', 'hy2'].filter(p => cfg.stack[p]);
++  router.get('/health', (_req, res) => {
++    let ok = false;
++    try { db.prepare('SELECT 1').get(); ok = healthy(); } catch {}
++    res.status(ok ? 200 : 503).json({ status: ok ? 'ok' : 'degraded' });
++  });
++  router.get('/capabilities', (_req, res) => res.json({
++    protocols: protocols().map(id => ({ id, name: { naive: 'NaiveProxy', mieru: 'Mieru', hy2: 'Hysteria2 (HY2)' }[id] })),
++    expiry: true, idempotent_create: true
++  }));
++
++  const lookup = id => db.prepare('SELECT * FROM api_access WHERE id=?').get(id);
++  const setState = (id, status, desired) => db.prepare(
++    'UPDATE api_access SET status=?, desired_state=?, error_code=NULL, updated_at=? WHERE id=?'
++  ).run(status, desired, new Date().toISOString(), id);
++
++  function snapshot(row) {
++    const user = users.get(row.user_id);
++    if (!user && row.desired_state === 'active') {
++      setState(row.id, 'revoking', 'revoked');
++      apply();
++      return { id: row.id, protocol: row.protocol, status: 'revoking',
++        connection_string: null, expires_at: row.requested_expiry, error_code: null };
++    }
++    return { id: row.id, protocol: row.protocol, status: row.status,
++      connection_string: row.status === 'active' && user ? connection(user, row.protocol) : null,
++      expires_at: user ? user.expiry : row.requested_expiry, error_code: row.error_code };
++  }
++  function respond(res, row, created = false) {
++    const data = snapshot(row);
++    const pending = ['pending', 'revoking'].includes(data.status);
++    res.status(pending ? 202 : (created ? 201 : 200)).json(data);
++  }
++  function expiry(value) {
++    if (value === null || value === undefined) return null;
++    if (typeof value !== 'string' || !/^\d{4}-\d\d-\d\dT.*(?:Z|[+-]\d\d:\d\d)$/.test(value) ||
++        !Number.isFinite(Date.parse(value))) throw new Error('invalid_expiry');
++    const normalized = new Date(value).toISOString();
++    if (normalized <= new Date().toISOString()) throw new Error('expiry_in_past');
++    return normalized;
++  }
++  function validBody(body, allowed) {
++    return body && typeof body === 'object' && !Array.isArray(body) &&
++      Object.keys(body).every(k => allowed.includes(k));
++  }
++  router.param('id', (req, res, next, id) => {
++    if (!UUID.test(id)) return res.status(400).json({ error: 'invalid_id' });
++    next();
++  });
++  router.post('/access', (req, res) => {
++    const body = req.body;
++    if (!validBody(body, ['id', 'protocol', 'expires_at']) || !UUID.test(body.id || '') ||
++        !protocols().includes(body.protocol) ||
++        (body.expires_at != null && typeof body.expires_at !== 'string'))
++      return res.status(400).json({ error: 'invalid_access' });
++    const id = body.id.toLowerCase();
++    let requestedExpiry;
++    const existing = lookup(id);
++    try {
++      requestedExpiry = body.expires_at == null ? null : new Date(body.expires_at).toISOString();
++      if (!existing) requestedExpiry = expiry(body.expires_at);
++    } catch { return res.status(400).json({ error: 'invalid_expiry' }); }
++    if (existing) {
++      if (existing.desired_state === 'revoked') return res.status(409).json({ error: 'access_revoked' });
++      if (existing.protocol !== body.protocol || existing.requested_expiry !== requestedExpiry)
++        return res.status(409).json({ error: 'idempotency_conflict' });
++      if (['pending', 'error'].includes(existing.status)) {
++        setState(id, 'pending', 'active');
++        apply();
++      }
++      return respond(res, lookup(id));
++    }
++    db.transaction(() => {
++      users.create({ id, username: `api_${id.replace(/-/g, '')}`, expiry: requestedExpiry,
++        protocols: [body.protocol] });
++      db.prepare(`INSERT INTO api_access
++        (id,user_id,protocol,requested_expiry,updated_at) VALUES (?,?,?,?,?)`)
++        .run(id, id, body.protocol, requestedExpiry, new Date().toISOString());
++    })();
++    apply();
++    respond(res, lookup(id), true);
++  });
++  router.get('/access/:id', (req, res) => {
++    const row = lookup(req.params.id.toLowerCase());
++    if (!row) return res.status(404).json({ error: 'not_found' });
++    if (['pending', 'revoking'].includes(row.status)) apply();
++    respond(res, row);
++  });
++  router.patch('/access/:id', (req, res) => {
++    const row = lookup(req.params.id.toLowerCase());
++    if (!row) return res.status(404).json({ error: 'not_found' });
++    if (row.desired_state === 'revoked') return res.status(409).json({ error: 'access_revoked' });
++    if (!validBody(req.body, ['expires_at']) || !Object.hasOwn(req.body, 'expires_at'))
++      return res.status(400).json({ error: 'invalid_patch' });
++    let value;
++    try { value = expiry(req.body.expires_at); }
++    catch { return res.status(400).json({ error: 'invalid_expiry' }); }
++    const user = users.get(row.user_id);
++    if (!user) return res.status(409).json({ error: 'access_revoked' });
++    db.transaction(() => {
++      users.update(user, { expiry: value });
++      setState(row.id, 'pending', 'active');
++    })();
++    apply();
++    respond(res, lookup(row.id));
++  });
++  router.delete('/access/:id', (req, res) => {
++    const row = lookup(req.params.id.toLowerCase());
++    if (!row) return res.status(404).json({ error: 'not_found' });
++    if (row.status !== 'revoked') {
++      db.transaction(() => {
++        users.remove(row.user_id);
++        setState(row.id, 'revoking', 'revoked');
++      })();
++      apply();
++    }
++    const current = lookup(row.id);
++    res.status(current.status === 'revoked' ? 200 : 202).json({ id: row.id, status: current.status });
++  });
++  router.use((_req, res) => res.status(404).json({ error: 'not_found' }));
++  router.use((err, _req, res, _next) => {
++    console.error('[API]', err.code || err.name || 'Error');
++    res.status(500).json({ error: 'internal_error' });
++  });
++  return { router, applied };
++}
++
++module.exports = { createAccessApi, createTokenSettings };
+diff --git a/panel/server/caddyTemplate.js b/panel/server/caddyTemplate.js
+index e0164f8f4478267a2e3776dfc3136e966adbf274..cca3429bae63c8cb6b15ad70ffc4136de7904f22 100644
+--- a/panel/server/caddyTemplate.js
++++ b/panel/server/caddyTemplate.js
+@@ -180,7 +180,13 @@ ${panelDomain} {
+   redir /${webBasePath} /${webBasePath}/ 301
+ 
+   handle_path /${webBasePath}/* {
+-${basicAuthBlock}    reverse_proxy 127.0.0.1:${panelPort}
++    # API проверяет Bearer самостоятельно; Basic Auth использует тот же заголовок.
++    handle /api/v1/* {
++      reverse_proxy 127.0.0.1:${panelPort}
++    }
++    handle {
++${basicAuthBlock}      reverse_proxy 127.0.0.1:${panelPort}
++    }
+   }
+ 
+   # Root and any path outside the secret base path → static stub (not a redirect)
+diff --git a/panel/server/index.js b/panel/server/index.js
+index bd40d09961b0ec69e5c54e0789d17a979d9f6c71..95664635c34962bd8086944dc61d4819af4c4c80 100644
+--- a/panel/server/index.js
++++ b/panel/server/index.js
+@@ -37,6 +37,8 @@ const path           = require('path');
+ const { execSync, execFileSync } = require('child_process');
+ const si             = require('systeminformation');
+ const crypto         = require('crypto');   // Bug 100: module-level require so generateSafePassword() has a real Node crypto (not Web-Crypto globalThis.crypto, which lacks randomInt)
++const { createUserService } = require('./userService');
++const { createAccessApi, createTokenSettings } = require('./accessApi');
+ 
+ // ── Paths ─────────────────────────────────────────────────────────────────────
+ const PANEL_CONFIG    = '/etc/rixxx-panel/config.json';
+@@ -625,7 +627,7 @@ function buildCaddyfile(config, users) {
+       let ba = '';
+       if (baUser && baHash) ba = `    basic_auth {\n      ${baUser} ${baHash}\n    }\n`;
+       panelBlock =
+-`\n\n# ── v1.4.0: panel external access (TLS + basic_auth + webBasePath) ────────────\n${panelDomain} {\n  tls ${config.adminEmail || ''}\n\n  # BUG-140: normalize bare base path to trailing slash (relative-asset resolve)\n  redir /${webBasePath} /${webBasePath}/ 301\n\n  handle_path /${webBasePath}/* {\n${ba}    reverse_proxy 127.0.0.1:${panelPort}\n  }\n\n  # Root and any path outside the secret base path → static stub (not a redirect)\n  handle {\n    root * ${stubDir}\n    file_server\n  }\n}\n`;
++`\n\n# ── v1.4.0: panel external access (TLS + basic_auth + webBasePath) ────────────\n${panelDomain} {\n  tls ${config.adminEmail || ''}\n\n  # BUG-140: normalize bare base path to trailing slash (relative-asset resolve)\n  redir /${webBasePath} /${webBasePath}/ 301\n\n  handle_path /${webBasePath}/* {\n    handle /api/v1/* {\n      reverse_proxy 127.0.0.1:${panelPort}\n    }\n    handle {\n${ba}      reverse_proxy 127.0.0.1:${panelPort}\n    }\n  }\n\n  # Root and any path outside the secret base path → static stub (not a redirect)\n  handle {\n    root * ${stubDir}\n    file_server\n  }\n}\n`;
+     }
+   }
+ 
+@@ -1645,6 +1647,7 @@ let _lastApplyResult = { caddyOk: true, mitaOk: true, hy2Ok: true,
+                          caddyError: '', hy2Error: '', servicesReloaded: true,
+                          at: null, running: false };
+ let _applyQueued = false;
++let machineApi;
+ 
+ // Kick a background apply. Coalesces bursts (multiple CRUD ops in quick
+ // succession) into a single trailing run so we never pile up restarts.
+@@ -1659,6 +1662,10 @@ function applyAllConfigsAsync() {
+     catch (e) { r = { caddyOk: false, mitaOk: false, hy2Ok: false,
+                       caddyError: e.message, hy2Error: e.message, servicesReloaded: false }; }
+     _lastApplyResult = { ...r, at: new Date().toISOString(), running: false };
++    if (machineApi) {
++      try { machineApi.applied(r); }
++      catch (e) { console.error('[API] apply state persistence failed:', e.code || e.name); }
++    }
+   });
+ }
+ 
+@@ -1721,7 +1728,8 @@ app.use(helmet({
+   crossOriginEmbedderPolicy: false
+ }));
+ 
+-app.use(morgan('combined', {
++morgan.token('safe-path', req => req.path.startsWith('/sub/') ? '/sub/[redacted]' : req.path);
++app.use(morgan(':method :safe-path :status :response-time ms', {
+   stream: { write: m => { try { fs.appendFileSync(LOG_PANEL, m); } catch {} } }
+ }));
+ // v1.6.0: backup import can be a large JSON (many users + full config), so lift
+@@ -2492,6 +2500,36 @@ function parseUserRow(u) {
+   };
+ }
+ 
++const panelUsers = createUserService({ createAtomic: createUserAtomic,
++  upsert: upsertUser, remove: deleteUser, generatePassword: generateSafePassword });
++machineApi = createAccessApi({
++  db, tokenHash: process.env.PANEL_API_TOKEN_SHA256, cfg,
++  users: { ...panelUsers, get: getUserById }, apply: applyAllConfigsAsync,
++  connection: (user, protocol) => protocol === 'naive'
++    ? buildNaiveLink({ username: user.username, password: user.password,
++        domain: cfg.domain, port: cfg.naivePort })
++    : protocol === 'hy2'
++      ? buildHy2Link({ username: user.username, password: user.password,
++          domain: cfg.domain, port: parseInt(cfg.hy2Port, 10) || 443,
++          name: applyServerFlag(user.username) })
++      : buildMierusLink({ username: user.username, password: user.password,
++        host: cfg.serverIp || cfg.domain,
++        ports: [parseInt(cfg.mieruPortStart, 10) || 2000], transport: 'TCP',
++        multiplexing: 'MULTIPLEXING_HIGH', name: applyServerFlag(user.username) }),
++  healthy: () => {
++    try {
++      return (!cfg.stack.naive || execSync('systemctl is-active caddy-naive', { timeout: 3000 }).toString().trim() === 'active') &&
++        (!cfg.stack.mieru || countMieruUsers() === 0 || execSync('systemctl is-active mita', { timeout: 3000 }).toString().trim() === 'active') &&
++        (!cfg.stack.hy2 || execSync('systemctl is-active hysteria-server', { timeout: 3000 }).toString().trim() === 'active');
++    } catch { return false; }
++  }
++});
++app.use('/api/v1', machineApi.router);
++app.all('/api/settings/access-api', requireAuth);
++app.use('/api/settings/access-api', createTokenSettings({
++  db, tokenHash: process.env.PANEL_API_TOKEN_SHA256
++}));
++
+ // v1.9.0: normalize whatever is stored in the bonus_links column into a clean
+ // array of {url:string, enabled:boolean}. Accepts a JSON string (from SQLite),
+ // an already-parsed array (mem fallback), or NULL/undefined → []. Never throws.
+@@ -2609,24 +2647,8 @@ app.post('/api/users', requireAuth, async (req, res) => {
+     // Yield once so a near-simultaneous twin request observes the in-flight
+     // entry (set below) and coalesces onto this promise instead of racing.
+     await Promise.resolve();
+-    const now  = new Date().toISOString();
+-    const user = {
+-      id:        uuidv4(),
+-      // Email is optional: store NULL (not '') so the UNIQUE constraint allows
+-      // multiple users without an email.
+-      email:     normEmail,
+-      username,
+-      passHash:  bcrypt.hashSync(password, 12),
+-      password,
+-      expiry:    expiry || null,
+-      protocols: JSON.stringify(validation.protocols),
+-      quotaMB:   validation.quotaMB,
+-      usedMB:    0,
+-      // v1.8.7: mint a random subscription token (128-bit hex) up-front so the
+-      // /sub/:token link works the instant the user is created.
+-      sub_token: crypto.randomBytes(16).toString('hex'),
+-      createdAt: now, updatedAt: now, lastSeen: null
+-    };
++    const user = panelUsers.prepare({ email: normEmail, username, password,
++      expiry, protocols: validation.protocols, quotaMB: validation.quotaMB });
+ 
+     // Atomic create: INSERT ... ON CONFLICT(username) DO NOTHING. Because we
+     // verified the username did NOT exist before this request, a no-op insert
+@@ -2715,7 +2737,7 @@ app.put('/api/users/:id', requireAuth, (req, res) => {
+     updated.password = password;
+   }
+   try {
+-    upsertUser(updated);
++    panelUsers.update(user, updated);
+   } catch (e) {
+     const d = describeDbError(e);
+     console.error('[USERS] update failed:', e.message);
+@@ -2734,7 +2756,7 @@ app.put('/api/users/:id', requireAuth, (req, res) => {
+ app.delete('/api/users/:id', requireAuth, (req, res) => {
+   const user = getUserById(req.params.id);
+   if (!user) return res.status(404).json({ error: 'User not found' });
+-  deleteUser(req.params.id);
++  panelUsers.remove(req.params.id);
+   applyAllConfigsAsync();   // BUG-176: background apply
+   res.json({ ok: true, servicesReloading: true });
+ });
+@@ -5529,6 +5551,11 @@ app.get('*', (_req, res) => res.sendFile(path.join(__dirname, '../public/index.h
+ // (Express identifies error-handling middleware by its 4-arg signature.)
+ app.use((err, req, res, next) => {     // eslint-disable-line no-unused-vars
+   if (res.headersSent) return next(err);
++  if (req.path.startsWith('/api/v1')) {
++    console.error('[API]', err.type || err.code || err.name);
++    const status = err.type === 'entity.parse.failed' ? 400 : err.type === 'entity.too.large' ? 413 : 500;
++    return res.status(status).json({ error: status === 400 ? 'invalid_json' : status === 413 ? 'request_too_large' : 'internal_error' });
++  }
+   console.error('[ERR]', req && req.method, req && req.path, '-', err && err.message);
+   const d = (err && /SqliteError|UNIQUE constraint/i.test(String(err.message || err.code || '')))
+     ? describeDbError(err)
+diff --git a/panel/server/userService.js b/panel/server/userService.js
+new file mode 100644
+index 0000000000000000000000000000000000000000..1e32c1a04647246cd8de516842d78b7295078464
+--- /dev/null
++++ b/panel/server/userService.js
+@@ -0,0 +1,34 @@
++'use strict';
++
++const bcrypt = require('bcryptjs');
++const crypto = require('crypto');
++const { v4: uuidv4 } = require('uuid');
++
++// Вызывающий код применяет конфигурацию после commit транзакции SQLite.
++function createUserService({ createAtomic, upsert, remove, generatePassword }) {
++  function prepare(input) {
++    const now = new Date().toISOString();
++    const password = input.password || generatePassword(24);
++    return {
++      id: input.id || uuidv4(), email: input.email || null,
++      username: input.username, password, passHash: bcrypt.hashSync(password, 12),
++      expiry: input.expiry || null, protocols: JSON.stringify(input.protocols),
++      quotaMB: input.quotaMB || 0, usedMB: 0,
++      sub_token: crypto.randomBytes(16).toString('hex'),
++      createdAt: now, updatedAt: now, lastSeen: null
++    };
++  }
++  function create(input) {
++    const result = createAtomic(prepare(input));
++    if (!result.created) throw new Error('user_conflict');
++    return result.user;
++  }
++  function update(user, changes) {
++    const updated = { ...user, ...changes, updatedAt: new Date().toISOString() };
++    upsert(updated);
++    return updated;
++  }
++  return { prepare, create, update, remove };
++}
++
++module.exports = { createUserService };
+diff --git a/tests/access-api.test.js b/tests/access-api.test.js
+new file mode 100644
+index 0000000000000000000000000000000000000000..0914fd5c75b1448643f50acce73c4c01198e7e37
+--- /dev/null
++++ b/tests/access-api.test.js
+@@ -0,0 +1,77 @@
++'use strict';
++
++const assert = require('node:assert/strict');
++const { once } = require('node:events');
++const { randomUUID } = require('node:crypto');
++const Database = require('../panel/node_modules/better-sqlite3');
++const express = require('../panel/node_modules/express');
++const { createAccessApi, createTokenSettings } = require('../panel/server/accessApi');
++
++async function main() {
++  const db = new Database(':memory:');
++  const users = new Map();
++  const api = createAccessApi({
++    db,
++    cfg: { stack: { naive: true } },
++    users: {
++      create: user => users.set(user.id, user),
++      get: id => users.get(id),
++      update: (user, changes) => Object.assign(user, changes),
++      remove: id => users.delete(id),
++    },
++    apply: () => api.applied({ caddyOk: true }),
++    connection: () => 'naive+https://example.test',
++    healthy: () => true,
++  });
++  const app = express();
++  app.use(express.json());
++  app.use('/api/v1', api.router);
++  app.use('/settings', createTokenSettings({ db }));
++  const server = app.listen(0, '127.0.0.1');
++  try {
++    await once(server, 'listening');
++    const base = 'http://127.0.0.1:' + server.address().port;
++    const settingsOptions = { headers: { 'X-Requested-With': 'XMLHttpRequest' } };
++    assert.equal((await fetch(base + '/api/v1/health')).status, 503);
++    const createdToken = await fetch(base + '/settings', { ...settingsOptions, method: 'POST' });
++    assert.equal(createdToken.status, 200);
++    const { token } = await createdToken.json();
++    assert.equal((await fetch(base + '/api/v1/health')).status, 401);
++
++    async function request(method, route, expectedStatus, body) {
++      const response = await fetch(base + '/api/v1' + route, {
++        method,
++        headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' },
++        body: body === undefined ? undefined : JSON.stringify(body),
++      });
++      const payload = await response.json();
++      assert.equal(response.status, expectedStatus, JSON.stringify(payload));
++      return payload;
++    }
++
++    assert.equal((await request('GET', '/health', 200)).status, 'ok');
++    assert.equal((await request('GET', '/capabilities', 200)).protocols[0].id, 'naive');
++    const id = randomUUID();
++    const input = { id, protocol: 'naive' };
++    const route = '/access/' + id;
++    const access = await request('POST', '/access', 201, input);
++    assert.equal(access.connection_string, 'naive+https://example.test');
++    assert.deepEqual(await request('POST', '/access', 200, input), access);
++    assert.deepEqual(await request('GET', route, 200), access);
++    const expiry = new Date(Date.now() + 86400000).toISOString();
++    assert.equal((await request('PATCH', route, 200, { expires_at: expiry })).expires_at, expiry);
++    assert.equal((await request('DELETE', route, 200)).status, 'revoked');
++    assert.equal((await request('GET', route, 200)).connection_string, null);
++    assert.equal((await fetch(base + '/settings', { ...settingsOptions, method: 'DELETE' })).status, 200);
++    await request('GET', '/health', 503);
++  } finally {
++    server.closeAllConnections();
++    await new Promise(resolve => server.close(resolve));
++    db.close();
++  }
++}
++
++main().catch(error => {
++  console.error(error);
++  process.exitCode = 1;
++});
+diff --git a/tests/bug166-warp-register.test.js b/tests/bug166-warp-register.test.js
+index 71d997f1111aa0489bfb5de9771ca3f75ba858b4..d3e76258e7dba6f4d5d958bb9fb1bed0f291acc2 100644
+--- a/tests/bug166-warp-register.test.js
++++ b/tests/bug166-warp-register.test.js
+@@ -187,7 +187,7 @@ console.log('\n[6] BUG-168: script emits a structured WARP_RESULT classification
+ 
+ console.log('\n[7] BUG-168: server classifies the outcome into {severity, message}');
+ {
+-  const src = fs.readFileSync(SERVER, 'utf8');
++  const src = fs.readFileSync(SERVER, 'utf8').replaceAll('\r\n', '\n');
+   ok(/function parseWarpResult/.test(src), 'parseWarpResult() defined');
+   ok(/blocked_return/.test(src) && /no_handshake/.test(src), 'server handles both block classifications');
+   ok(/severity:\s*'warning'/.test(src), 'provider block is a WARNING (not a red error)');
+diff --git a/tests/bug172-cascade-watchdog.test.js b/tests/bug172-cascade-watchdog.test.js
+index 56f090c8007aae901b5d5ce474363d72e9b2ea23..42cfa319adcc79ea6e05a8ff8fa90a06d63c6e25 100644
+--- a/tests/bug172-cascade-watchdog.test.js
++++ b/tests/bug172-cascade-watchdog.test.js
+@@ -105,43 +105,34 @@ console.log('\n[5] BUG-172: observability + preventive recycle');
+ 
+ console.log('\n[6] BUG-172 LIVE: drive the generated watchdog with mocked commands');
+ {
+-  // We cannot install redsocks/mieru/mita here, so we render the watchdog to a
+-  // temp dir and shim `sudo`, `curl`, `systemctl`, `date` in front of PATH to
+-  // simulate the three real-world states and assert the healing decision.
++  // Системные команды подменены функциями оболочки, чтобы тест не затрагивал службы.
+   const os = require('os');
+   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'wd172live-'));
+   const wdFile = path.join(dir, 'mieru-watchdog.sh');
+-  fs.writeFileSync(wdFile, wd); fs.chmodSync(wdFile, 0o755);
+-
+-  // scenario knobs are read from env by the shims:
+-  //   CHAIN=ok|fail  SOCKS=ok|fail   → the shims exit 0/1 accordingly
+-  function shim(name, body) {
+-    const p = path.join(dir, name);
+-    fs.writeFileSync(p, '#!/usr/bin/env bash\n' + body + '\n');
+-    fs.chmodSync(p, 0o755);
+-  }
+-  // sudo -u mita curl …  → success iff CHAIN=ok
+-  shim('sudo', 'exec 1>/dev/null 2>&1; [ "$CHAIN" = ok ] && exit 0 || exit 1');
+-  // curl --socks5 …      → success iff SOCKS=ok ; (the mita path goes via sudo)
+-  shim('curl', '[ "$SOCKS" = ok ] && exit 0 || exit 1');
+-  shim('systemctl', 'echo "systemctl $*" >> "$ACTLOG"');
+-  shim('sleep', 'exit 0');           // don't actually wait through the retries
+-  shim('date', 'echo 2026-01-01 00:00:00');
++  fs.writeFileSync(wdFile, wd.replace('LOG=/var/log/cascade-watchdog.log', 'LOG="$WATCHDOG_TEST_LOG"'));
++  fs.chmodSync(wdFile, 0o755);
++
++  const harness = `
++sudo() { [ "$CHAIN" = ok ]; }
++curl() { [ "$SOCKS" = ok ]; }
++systemctl() { printf 'systemctl %s\\n' "$*" >> "$ACTLOG"; }
++sleep() { return 0; }
++date() { printf '2026-01-01 00:00:00\\n'; }
++source "$1"
++`;
++  const shellPath = p => p.replace(/\\/g, '/');
+ 
+   function run(chain, socks) {
+     const actlog = path.join(dir, `act-${chain}-${socks}.log`);
+     fs.writeFileSync(actlog, '');
+-    const r = cp.spawnSync('bash', [wdFile], {
++    const r = cp.spawnSync('bash', ['-c', harness, 'fixture', shellPath(wdFile)], {
+       encoding: 'utf8',
+-      env: { ...process.env, PATH: dir + ':' + process.env.PATH,
+-             CHAIN: chain, SOCKS: socks, ACTLOG: actlog, LOG: path.join(dir, 'ignore.log') },
++      env: { ...process.env, CHAIN: chain, SOCKS: socks, ACTLOG: shellPath(actlog),
++             WATCHDOG_TEST_LOG: shellPath(path.join(dir, 'watchdog.log')) },
+     });
+     return { code: r.status, acts: fs.readFileSync(actlog, 'utf8') };
+   }
+ 
+-  // Note: the generated script hard-codes LOG=/var/log/... which we can't write
+-  // to as non-root; the `echo >> "$LOG"` simply fails harmlessly (2>/dev/null in
+-  // cron). To keep the live test root-agnostic we only assert on systemctl acts.
+   const healthy = run('ok', 'ok');
+   ok(healthy.code === 0 && healthy.acts.trim() === '',
+      'healthy chain → exit 0, NOTHING restarted');
+diff --git a/tests/feat-hy2-migration.test.js b/tests/feat-hy2-migration.test.js
+index 28cb779ed7c16879d7f84b778441f033b3adfc16..c5f3a3711605a1a5f53675c805cf863fc196e8b8 100644
+--- a/tests/feat-hy2-migration.test.js
++++ b/tests/feat-hy2-migration.test.js
+@@ -292,7 +292,7 @@ console.log('\n[9] LIVE jq migration: legacy config backfilled; users & customs
+ if (!hasJq) {
+   console.log('  \u26a0 skipped (jq not available)');
+ } else {
+-  const dir = fs.mkdtempSync('/tmp/hy2mig-');
++  const dir = fs.mkdtempSync(path.join(require('node:os').tmpdir(), 'hy2mig-'));
+   try {
+     // The exact jq program used by migrate_config (kept in lock-step).
+     const JQ = '.hy2Port = (.hy2Port // 443)'
+@@ -471,7 +471,8 @@ console.log('\n[14] Subscription link: sub_token, /sub route, universal Hy2, sub
+      'server: sub_token is a random 128-bit hex string');
+ 
+   // ── New user creation mints a token ───────────────────────────────────────
+-  ok(/sub_token:\s*crypto\.randomBytes\(16\)/.test(serverSrc),
++  const userServiceSrc = fs.readFileSync(path.join(ROOT, 'panel/server/userService.js'), 'utf8');
++  ok(/sub_token:\s*crypto\.randomBytes\(16\)/.test(userServiceSrc) && /panelUsers\.prepare\(/.test(serverSrc),
+      'server: POST /api/users mints a sub_token on create');
+ 
+   // ── Universal config now includes Hy2 + respects checkboxes ───────────────
+diff --git a/tests/install-fork.test.js b/tests/install-fork.test.js
+new file mode 100644
+index 0000000000000000000000000000000000000000..98e3b634d152a33eb429268bd996841678e2fcf9
+--- /dev/null
++++ b/tests/install-fork.test.js
+@@ -0,0 +1,87 @@
++'use strict';
++const assert = require('node:assert/strict');
++const fs = require('node:fs');
++const os = require('node:os');
++const path = require('node:path');
++const { spawnSync } = require('node:child_process');
++
++const root = path.resolve(__dirname, '..');
++const source = fs.readFileSync(path.join(root, 'install.sh'), 'utf8');
++const bash = process.env.PANEL_TEST_BASH || (process.platform === 'win32'
++  ? 'C:/Program Files/Git/bin/bash.exe' : 'bash');
++const syntax = spawnSync(bash, ['-n', path.join(root, 'install.sh').replaceAll('\\', '/')], {
++  encoding: 'utf8', timeout: 15000,
++});
++if (syntax.error) throw syntax.error;
++assert.equal(syntax.status, 0, syntax.stderr);
++const temporary = fs.mkdtempSync(path.join(os.tmpdir(), 'panel-install-'));
++const quote = value => `'${value.replaceAll("'", "'\\''")}'`;
++const functions = ['resolve_panel_source', 'install_panel', 'main'].map(name => {
++  const match = source.match(new RegExp(`^${name}\\(\\) \\{[\\s\\S]*?^\\}`, 'm'));
++  assert(match, name);
++  return match[0];
++}).join('\n');
++const files = ['package.json', 'server/index.js', 'server/accessApi.js',
++  'server/userService.js', 'server/caddyTemplate.js', 'scripts/create_api_token.js'];
++const stubs = ['parse_install_args', 'select_language', 'check_os', 'detect_arch',
++  'sync_time', 'install_deps', 'install_nodejs', 'install_caddy_naive', 'install_mieru',
++  'gather_config', 'setup_fake_site', 'setup_panel_stub', 'write_mita_state',
++  'write_config_json', 'write_caddy_service', 'write_version', 'tune_network',
++  'ensure_ipv4_preference', 'maybe_ufw', 'start_services', 'smoke_test',
++  'smoke_test_outbound', 'print_banner', 'npm', 'log_step', 'log_info'];
++
++try {
++  for (const mode of ['missing', 'upstream', 'fork']) {
++    const fixture = path.join(temporary, `${mode} with spaces`);
++    const installed = path.join(fixture, 'installed');
++    const marker = path.join(fixture, 'mutation');
++    fs.mkdirSync(fixture);
++    const selected = mode === 'fork' ? files : mode === 'upstream' ? files.slice(0, 2) : [];
++    for (const file of selected) {
++      const target = path.join(fixture, 'panel', file);
++      fs.mkdirSync(path.dirname(target), { recursive: true });
++      fs.copyFileSync(path.join(root, 'panel', file), target);
++    }
++    const script = path.join(fixture, 'install.sh');
++    fs.writeFileSync(script, [
++      '#!/usr/bin/env bash', 'set -euo pipefail',
++      `PANEL_DIR=${quote(installed.replaceAll('\\', '/'))}`,
++      ...stubs.map(name => `${name}() { :; }`),
++      't() { printf "%s\\n" "$1"; }',
++      'die() { printf "%s\\n" "$1" >&2; exit 1; }',
++      `check_existing() { touch ${quote(marker.replaceAll('\\', '/'))}; }`,
++      'write_caddyfile() { test -f "$PANEL_DIR/server/caddyTemplate.js"; test -f "$PANEL_DIR/server/accessApi.js"; }',
++      functions, 'main',
++    ].join('\n'));
++    const result = spawnSync(bash, [script.replaceAll('\\', '/')], {
++      cwd: temporary, encoding: 'utf8', timeout: 15000,
++    });
++    if (result.error) throw result.error;
++    if (mode !== 'fork') {
++      assert.notEqual(result.status, 0);
++      assert.equal(fs.existsSync(marker), false, 'Проверка исходников должна предшествовать изменениям');
++      assert.equal(fs.existsSync(installed), false);
++      assert.match(result.stderr, mode === 'missing' ? /panel\/ не найдена/ : /accessApi\.js/);
++    } else {
++      assert.equal(result.status, 0, result.stdout + result.stderr);
++      for (const file of files) {
++        assert.equal(fs.readFileSync(path.join(installed, file), 'utf8'),
++          fs.readFileSync(path.join(root, 'panel', file), 'utf8'));
++      }
++      const template = require(path.join(installed, 'server/caddyTemplate.js'));
++      const rendered = template.render({
++        domain: 'vpn.example.test', adminEmail: 'admin@example.test', naivePort: 443,
++        fakeSiteDir: '/var/www/naive', logFile: '/tmp/caddy.log', exposePanel: true,
++        panelDomain: 'panel.vpn.example.test', webBasePath: 'test-prefix', panelPort: 3000,
++        panelBasicAuthUser: 'admin', panelBasicAuthHash: '$2b$12$' + 'a'.repeat(53),
++      }, []);
++      assert(rendered.includes('handle /api/v1/*'));
++      assert(rendered.includes('basic_auth'));
++    }
++    console.log(`PASS ${mode}`);
++  }
++} finally {
++  assert(path.dirname(temporary) === os.tmpdir());
++  assert(path.basename(temporary).startsWith('panel-install-'));
++  fs.rmSync(temporary, { recursive: true, force: true });
++}
+diff --git a/tests/run.js b/tests/run.js
+new file mode 100644
+index 0000000000000000000000000000000000000000..3dd7d8648e364808bc247390784f66f4e3a52ebd
+--- /dev/null
++++ b/tests/run.js
+@@ -0,0 +1,15 @@
++'use strict';
++const fs = require('node:fs');
++const path = require('node:path');
++const { spawnSync } = require('node:child_process');
++
++let failed = 0;
++for (const file of fs.readdirSync(__dirname).filter(name => name.endsWith('.test.js')).sort()) {
++  const result = spawnSync(process.execPath, [path.join(__dirname, file)], { encoding: 'utf8', timeout: 60000 });
++  if (result.status !== 0) {
++    failed++;
++    console.error(`FAIL ${file}\n${result.stdout}\n${result.stderr}`);
++  } else console.log(`PASS ${file}`);
++}
++console.log(`Failed suites: ${failed}`);
++process.exitCode = failed ? 1 : 0;
+diff --git a/tests/version-bug143.test.js b/tests/version-bug143.test.js
+index b6a749efd6c9b477f16bf21e4803cf1d37c60bc0..552761a58b03f17f703a4e172a19d6926db7ad80 100644
+--- a/tests/version-bug143.test.js
++++ b/tests/version-bug143.test.js
+@@ -46,7 +46,7 @@ function makeReader(versionFile, bundledVersionPaths, cfg, fallback) {
+ 
+ const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'ver143-'));
+ const verFile = path.join(tmp, 'version');
+-const bundled = path.join(tmp, 'VERSION');
++const bundled = path.join(tmp, 'bundled-VERSION');
+ 
+ console.log('BUG-143 version single-source regression test');
+ 
+diff --git a/update.sh b/update.sh
+index 72f3790a5aa852098cb3a305a17a136c9be62113..44d47c694b2bbf9b5b36672a7b6a1c689fbfde9f 100644
+--- a/update.sh
++++ b/update.sh
+@@ -55,19 +55,7 @@ BACKUP_DIR="/etc/rixxx-panel/backups"
+ DB_PATH="/var/lib/rixxx-panel/db.sqlite"
+ MITA_STATE_FILE="/var/lib/rixxx-panel/mita-state.json"
+ 
+-REPO_URL="https://github.com/cwash797-cmd/Panel-Naive-Mieru-by-RIXXX"
+-# Bug 99: raw base for fetching single files (VERSION, update.sh) without git.
+-REPO_RAW="https://raw.githubusercontent.com/cwash797-cmd/Panel-Naive-Mieru-by-RIXXX/main"
+-
+-# Bug 99: single source of truth for the target version. Priority:
+-#   1) the VERSION file shipped next to this script (set by install/update);
+-#   2) the VERSION file in $PANEL_DIR (deployed copy on prod);
+-#   3) the remote VERSION on main (so a curl-piped update knows the target even
+-#      when this very script is older than main);
+-#   4) a hardcoded fallback.
+-# We resolve (1)/(2) synchronously here; (3) is folded in lazily by
+-# resolve_target_version() right before the update gate so we don't make a
+-# network call on every invocation (e.g. --help/--status).
++# The update target is the version shipped with this API-enabled checkout.
+ _local_version_file() {
+   local d; d="$(cd "$(dirname "${BASH_SOURCE[0]:-$0}")" 2>/dev/null && pwd || echo '')"
+   if   [[ -n "$d" && -f "$d/VERSION" ]]; then head -n1 "$d/VERSION"          | tr -d '[:space:]'
+@@ -576,26 +564,6 @@ version_gt() {
+   [[ "$(printf '%s\n' "$1" "$2" | sort -V | tail -1)" == "$1" && "$1" != "$2" ]]
+ }
+ 
+-# Bug 99: fetch the VERSION published on main (best-effort, 8s timeout). Used so
+-# a curl-piped or older local update.sh still learns the real target version.
+-fetch_remote_version() {
+-  local v
+-  v=$(curl -fsSL --max-time 8 "$REPO_RAW/VERSION" 2>/dev/null | head -n1 | tr -d '[:space:]')
+-  [[ -n "$v" ]] && echo "$v" || echo ""
+-}
+-
+-# Bug 99: resolve the effective TARGET_VERSION = max(local VERSION, remote
+-# VERSION). This guarantees the update gate triggers whenever main is ahead of
+-# the installed version, regardless of which copy of update.sh is running.
+-resolve_target_version() {
+-  local remote; remote=$(fetch_remote_version)
+-  if [[ -n "$remote" ]]; then
+-    if version_gt "$remote" "$TARGET_VERSION"; then
+-      TARGET_VERSION="$remote"
+-    fi
+-  fi
+-}
+-
+ get_current_version() {
+   if [[ -f "$VERSION_FILE" ]]; then
+     grep '^panel_version=' "$VERSION_FILE" 2>/dev/null | cut -d= -f2 || cat "$VERSION_FILE"
+@@ -1527,33 +1495,21 @@ update_mieru() {
+ #     clear message and left a partial copy;
+ #   - the version bump happened even on a partial run, so the next `-y` run saw
+ #     "already up-to-date" and never re-copied the panel files.
+-# Now: clone (or fall back to the local checkout), copy ALL panel files, run
+-# npm install non-fatally, restart PM2, and verify a known sentinel landed.
++resolve_update_panel_source() {
++  local repo_root; repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
++  local src="$repo_root/panel"
++  if [[ ! -f "$repo_root/VERSION" || ! -f "$src/server/accessApi.js" || ! -f "$src/server/userService.js" ]] ||
++     ! grep -qF "require('./accessApi')" "$src/server/index.js" ||
++     ! grep -qF "handle /api/v1/*" "$src/server/caddyTemplate.js"; then
++    die "Run update.sh from the complete API-enabled panel checkout."
++  fi
++  UPDATE_PANEL_SOURCE="$src"
++}
++
+ update_panel() {
+   log_step "Updating web panel"
+-  $DRY_RUN && { log_dry "Would pull latest panel from $REPO_URL"; return; }
+-
+-  local tmp; tmp=$(mktemp -d)
+-  local src=""
+-  if git clone --depth 1 "${REPO_URL}.git" "$tmp" 2>/dev/null && [[ -d "$tmp/panel" ]]; then
+-    src="$tmp/panel"
+-    log_info "Fetched latest panel from $REPO_URL (git)"
+-  elif curl -fsSL --max-time 60 "${REPO_URL}/archive/refs/heads/main.tar.gz" -o "$tmp/main.tar.gz" 2>/dev/null \
+-       && tar -xzf "$tmp/main.tar.gz" -C "$tmp" 2>/dev/null \
+-       && [[ -n "$(find "$tmp" -maxdepth 2 -type d -name panel 2>/dev/null | head -1)" ]]; then
+-    # Bug 99: tarball fallback — works even if git clone is unavailable/rate-limited.
+-    src="$(find "$tmp" -maxdepth 2 -type d -name panel 2>/dev/null | head -1)"
+-    log_info "Fetched latest panel from $REPO_URL (tarball)"
+-  elif [[ -d "$(pwd)/panel" ]]; then
+-    # Fallback: use the local checkout the operator already `git pull`-ed.
+-    src="$(pwd)/panel"
+-    log_warn "git/tarball fetch failed — using local checkout at $src"
+-  else
+-    log_warn "No panel source available (fetch failed, no local ./panel) — skipping"
+-    rm -rf "$tmp"; return
+-  fi
+-
+-  # repo_root is the dir that CONTAINS panel/ (holds VERSION + deploy scripts).
++  local src="$UPDATE_PANEL_SOURCE"
++  $DRY_RUN && { log_dry "Would copy API-enabled panel from $src"; return; }
+   local repo_root; repo_root="$(dirname "$src")"
+ 
+   pm2 stop panel-naive-mieru 2>/dev/null || true
+@@ -1604,7 +1560,6 @@ update_panel() {
+   else
+     log_warn "Panel files copied but expected marker not found — check $PANEL_DIR"
+   fi
+-  rm -rf "$tmp"
+ }
+ 
+ # ── Smoke tests ───────────────────────────────────────────────────────────────
+@@ -2159,10 +2114,7 @@ maybe_prompt_external_access() {
+ do_update() {
+   detect_arch
+ 
+-  # Bug 99: learn the real target from main (folds remote VERSION into
+-  # TARGET_VERSION) so a release only needs a VERSION bump in main to trigger
+-  # the update — no need to re-edit a hardcoded constant.
+-  resolve_target_version
++  resolve_update_panel_source
+ 
+   log_step "Updating Panel Naive + Mieru to v${TARGET_VERSION}"
+ 
